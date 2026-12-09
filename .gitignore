@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.kotlin/
+# Modeller derleme sırasında otomatik indirilir (app/build.gradle.kts -> downloadModels)
+app/src/main/assets/*.task
+app/src/main/assets/*.tflite

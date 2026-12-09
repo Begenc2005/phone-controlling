@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Göz Kontrol</string>
+    <string name="a11y_label">Göz Kontrol – imleç ve tıklama</string>
+    <string name="a11y_description">Ekrandaki oku gözünle yönetir; sol göz kırpma ile tıklar, sol göz kapalıyken sürükler. Kamera görüntüsü yalnızca cihaz üzerinde işlenir, hiçbir yere gönderilmez.</string>
+</resources>
