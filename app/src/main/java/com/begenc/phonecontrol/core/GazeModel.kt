@@ -1,149 +1,175 @@
 package com.begenc.phonecontrol.core
 
-import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * Bakış özelliklerinden ([FaceObs.gazeFeatures]) ekran koordinatına doğrusal (ridge) regresyon.
- * Kalibrasyonda kullanıcının baktığı noktalar ile o anki özellikler eşlenerek öğrenilir.
+ * Bakış → ekran modeli. Fiziksel olarak anlamlı doğrusal özellikler kullanır:
+ *   ekran ≈ göz konumu + mesafe × (baş yönü + göz-içi dönüş)
+ * yani [tx, ty, u·fx, u·fy, u·ex, u·ey] (u = mesafe / kalibrasyon mesafesi), isteğe bağlı karesel göz terimleri.
+ * Böylece telefon elde biraz oynasa ya da baş hareket etse bile tahmin kararlı kalır.
  */
 class GazeModel(
-    val mean: DoubleArray,
-    val std: DoubleArray,
-    val wx: DoubleArray,
-    val wy: DoubleArray,
-    val screenW: Int,
-    val screenH: Int,
+    val both: Boolean,
+    val rightIsMeshRight: Boolean,
+    val quadratic: Boolean,
+    val tzRef: Double,
+    val lin: LinearModel,
 ) {
-    fun predict(f: DoubleArray): DoubleArray {
-        var x = wx[f.size]; var y = wy[f.size]
-        for (i in f.indices) {
-            val z = (f[i] - mean[i]) / std[i]
-            x += wx[i] * z; y += wy[i] * z
-        }
-        return doubleArrayOf(x, y)
+    private val buf = DoubleArray(if (quadratic) 9 else 6)
+
+    fun features(g: GazeRaw, out: DoubleArray = buf): DoubleArray {
+        val u = g.tz / tzRef
+        val ex = g.eyeX(both, rightIsMeshRight) * u
+        val ey = g.eyeY(both, rightIsMeshRight) * u
+        out[0] = g.tx; out[1] = g.ty
+        out[2] = g.fx * u; out[3] = g.fy * u
+        out[4] = ex; out[5] = ey
+        if (quadratic) { out[6] = ex * ex; out[7] = ey * ey; out[8] = ex * ey }
+        return out
     }
 
-    fun serialize(): String = listOf(
-        mean.joinToString(","), std.joinToString(","), wx.joinToString(","), wy.joinToString(","),
-        "$screenW,$screenH",
-    ).joinToString(";")
+    fun predict(g: GazeRaw, out: DoubleArray = DoubleArray(2)): DoubleArray = lin.predict(features(g), out)
+
+    fun encode() = "$both;$rightIsMeshRight;$quadratic;$tzRef;${lin.encode()}"
 
     companion object {
-        /**
-         * Özelliklerin fiziksel olarak anlamlı en küçük yayılımı. Kalibrasyonda neredeyse hiç
-         * değişmeyen bir özelliğin (ör. baş hiç oynatılmadıysa) aşırı büyütülüp gürültüyü
-         * imlece taşımasını engeller.
-         */
-        private val MIN_STD = doubleArrayOf(0.02, 0.012, 0.03, 0.03)
+        fun decode(s: String): GazeModel {
+            val p = s.split(";", limit = 5)
+            return GazeModel(p[0].toBooleanStrict(), p[1].toBooleanStrict(), p[2].toBooleanStrict(), p[3].toDouble(), LinearModel.decode(p[4]))
+        }
 
-        fun deserialize(s: String?): GazeModel? = try {
-            val p = s!!.split(";")
-            fun arr(i: Int) = p[i].split(",").map { it.toDouble() }.toDoubleArray()
-            val wh = p[4].split(",").map { it.toInt() }
-            GazeModel(arr(0), arr(1), arr(2), arr(3), wh[0], wh[1])
-        } catch (_: Exception) { null }
+        /** Özelliklerin anlamlı en küçük yayılımı (gürültünün büyütülmesini engeller). */
+        private fun minStd(quadratic: Boolean) = doubleArrayOf(0.4, 0.4, 0.012, 0.012, 0.004, 0.006).let {
+            if (quadratic) it + doubleArrayOf(0.0004, 0.0006, 0.0003) else it
+        }
 
         fun fit(
-            features: List<DoubleArray>,
-            targets: List<DoubleArray>,
-            screenW: Int,
-            screenH: Int,
-            lambda: Double = 0.5,
+            raws: List<GazeRaw>, targets: List<DoubleArray>, both: Boolean, rightIsMeshRight: Boolean,
+            quadratic: Boolean, lambda: Double, tzRef: Double,
         ): GazeModel {
-            require(features.size == targets.size && features.size >= 5) { "Yetersiz kalibrasyon verisi" }
-            val k = features[0].size
-            val n = features.size
-            val mean = DoubleArray(k) { j -> features.sumOf { it[j] } / n }
-            val std = DoubleArray(k) { j ->
-                val v = features.sumOf { (it[j] - mean[j]).let { d -> d * d } } / n
-                max(sqrt(v), MIN_STD.getOrElse(j) { 1e-3 })
-            }
-            // Tasarım matrisi: standartlaştırılmış özellikler + sabit terim
-            val d = k + 1
-            val ata = Array(d) { DoubleArray(d) }
-            val atx = DoubleArray(d)
-            val aty = DoubleArray(d)
-            val row = DoubleArray(d)
-            for (s in 0 until n) {
-                for (j in 0 until k) row[j] = (features[s][j] - mean[j]) / std[j]
-                row[k] = 1.0
-                for (a in 0 until d) {
-                    for (b in 0 until d) ata[a][b] += row[a] * row[b]
-                    atx[a] += row[a] * targets[s][0]
-                    aty[a] += row[a] * targets[s][1]
-                }
-            }
-            for (j in 0 until k) ata[j][j] += lambda * n / 100.0 // sabit terim cezalandırılmaz
-            val wx = solve(ata.map { it.clone() }.toTypedArray(), atx.clone())
-            val wy = solve(ata.map { it.clone() }.toTypedArray(), aty.clone())
-            return GazeModel(mean, std, wx, wy, screenW, screenH)
-        }
-
-        /** Bir kalibrasyon noktasındaki örneklerden medyana en uzak %25'i atar (göz kırpma, sıçrama). */
-        fun trimOutliers(samples: List<DoubleArray>, keep: Double = 0.75): List<DoubleArray> {
-            if (samples.size < 4) return samples
-            val k = samples[0].size
-            val med = DoubleArray(k) { j -> samples.map { it[j] }.sorted()[samples.size / 2] }
-            val scored = samples.sortedBy { s -> (0 until k).sumOf { j -> abs(s[j] - med[j]) / (MIN_STD.getOrElse(j) { 0.01 }) } }
-            return scored.take(max(3, (samples.size * keep).toInt()))
-        }
-
-        /** Kısmi pivotlamalı Gauss eliminasyonu. */
-        fun solve(a: Array<DoubleArray>, b: DoubleArray): DoubleArray {
-            val n = b.size
-            for (c in 0 until n) {
-                var p = c
-                for (r in c + 1 until n) if (abs(a[r][c]) > abs(a[p][c])) p = r
-                if (p != c) { val t = a[p]; a[p] = a[c]; a[c] = t; val tb = b[p]; b[p] = b[c]; b[c] = tb }
-                val piv = a[c][c].let { if (abs(it) < 1e-12) 1e-12 else it }
-                for (r in c + 1 until n) {
-                    val f = a[r][c] / piv
-                    if (f == 0.0) continue
-                    for (cc in c until n) a[r][cc] -= f * a[c][cc]
-                    b[r] -= f * b[c]
-                }
-            }
-            val x = DoubleArray(n)
-            for (r in n - 1 downTo 0) {
-                var s = b[r]
-                for (cc in r + 1 until n) s -= a[r][cc] * x[cc]
-                x[r] = s / a[r][r].let { if (abs(it) < 1e-12) 1e-12 else it }
-            }
-            return x
+            val proto = GazeModel(both, rightIsMeshRight, quadratic, tzRef, LinearModel(DoubleArray(0), DoubleArray(0), DoubleArray(1), DoubleArray(1)))
+            val x = raws.map { proto.features(it, DoubleArray(if (quadratic) 9 else 6)) }
+            return GazeModel(both, rightIsMeshRight, quadratic, tzRef, Ridge.fit(x, targets, lambda, minStd(quadratic)))
         }
     }
 }
 
-/**
- * Modeli çalışma anındaki ekrana uygular: ekran boyutu ölçekleme, hassasiyet (merkezden büyütme),
- * One Euro yumuşatma ve ekrana sığdırma.
- */
-class CursorMapper(private val model: GazeModel) {
-    private val fx = OneEuroFilter()
-    private val fy = OneEuroFilter()
-    var gain = 1.0
-    var x = 0f; private set
-    var y = 0f; private set
+/** Kalibrasyon noktası: hedef (doğal yönelimde ekran pikseli) ve o noktaya bakarken alınan örnekler. */
+class CalibPoint(val tx: Double, val ty: Double, val samples: List<GazeRaw>)
 
-    /** smoothing 0 (çevik) .. 1 (çok yumuşak) */
-    fun setSmoothing(smoothing: Float) {
-        val minCut = 3.0 - 2.7 * smoothing.coerceIn(0f, 1f) // 3.0 Hz .. 0.3 Hz
-        fx.minCutoff = minCut; fy.minCutoff = minCut
+/**
+ * Kalibrasyon sonucu: iki gözlü model (normal kullanım), yalnız sağ göz modeli (sol göz kapalıyken sürükleme),
+ * gürültü düzeyleri (piksel) ve düzeltme dönüşümü.
+ */
+class GazeCalibration(
+    val modelBoth: GazeModel,
+    val modelRight: GazeModel,
+    val noiseBoth: DoubleArray,
+    val noiseRight: DoubleArray,
+    val screenW: Int,
+    val screenH: Int,
+    val cvErrorPx: Double,
+    val correction: Affine2D = Affine2D.IDENTITY,
+) {
+    fun predict(g: GazeRaw, rightOnly: Boolean, out: DoubleArray = DoubleArray(2)): DoubleArray {
+        (if (rightOnly) modelRight else modelBoth).predict(g, out)
+        return correction.apply(out)
     }
 
-    fun reset() { fx.reset(); fy.reset() }
+    fun withCorrection(c: Affine2D) = GazeCalibration(modelBoth, modelRight, noiseBoth, noiseRight, screenW, screenH, cvErrorPx, c)
 
-    fun update(features: DoubleArray, tMs: Long, screenW: Int, screenH: Int): FloatArray {
-        val p = model.predict(features)
-        var rx = p[0] * screenW / model.screenW
-        var ry = p[1] * screenH / model.screenH
-        val cx = screenW / 2.0; val cy = screenH / 2.0
-        rx = cx + (rx - cx) * gain
-        ry = cy + (ry - cy) * gain
-        x = fx.filter(rx, tMs).coerceIn(0.0, screenW - 1.0).toFloat()
-        y = fy.filter(ry, tMs).coerceIn(0.0, screenH - 1.0).toFloat()
-        return floatArrayOf(x, y)
+    fun encode() = listOf(
+        modelBoth.encode(), modelRight.encode(), noiseBoth.joinToString(","), noiseRight.joinToString(","),
+        "$screenW,$screenH,$cvErrorPx", correction.encode(),
+    ).joinToString("\n")
+
+    companion object {
+        fun decode(s: String?): GazeCalibration? = try {
+            val p = s!!.split("\n")
+            val wh = p[4].split(",")
+            GazeCalibration(
+                GazeModel.decode(p[0]), GazeModel.decode(p[1]),
+                p[2].split(",").map { it.toDouble() }.toDoubleArray(), p[3].split(",").map { it.toDouble() }.toDoubleArray(),
+                wh[0].toInt(), wh[1].toInt(), wh[2].toDouble(), Affine2D.decode(p[5]),
+            )
+        } catch (_: Exception) { null }
+
+        private val LAMBDAS = doubleArrayOf(0.001, 0.004, 0.015, 0.05, 0.15, 0.5)
+
+        /**
+         * Bir noktadaki örneklerden tutarsız olanları (sıçrama, kırpma) atar:
+         * medyana uzaklığı en büyük %30'u çıkarır.
+         */
+        fun trim(samples: List<GazeRaw>, keep: Double = 0.7): List<GazeRaw> {
+            if (samples.size < 5) return samples
+            val mx = median(samples.map { it.rx + it.lx }.toDoubleArray())
+            val my = median(samples.map { it.ry + it.ly }.toDoubleArray())
+            val mfx = median(samples.map { it.fx }.toDoubleArray())
+            val mfy = median(samples.map { it.fy }.toDoubleArray())
+            return samples.sortedBy { s ->
+                hypot((s.rx + s.lx - mx) / 0.006, (s.ry + s.ly - my) / 0.008) + hypot((s.fx - mfx) / 0.01, (s.fy - mfy) / 0.01)
+            }.take(max(4, (samples.size * keep).toInt()))
+        }
+
+        private class Fitted(val model: GazeModel, val cvErr: Double)
+
+        /** Bir-noktayı-dışarıda-bırak çapraz doğrulama ile λ ve karesel terim seçimi. */
+        private fun select(points: List<CalibPoint>, both: Boolean, rightIsMeshRight: Boolean, tzRef: Double): Fitted {
+            var best: Pair<Boolean, Double>? = null
+            var bestErr = Double.MAX_VALUE
+            for (quad in booleanArrayOf(false, true)) {
+                if (quad && points.size < 12) continue
+                for (lam in LAMBDAS) {
+                    var errSum = 0.0; var cnt = 0
+                    for (hold in points.indices) {
+                        val trX = ArrayList<GazeRaw>(); val trY = ArrayList<DoubleArray>()
+                        points.forEachIndexed { i, p -> if (i != hold) p.samples.forEach { s -> trX += s; trY += doubleArrayOf(p.tx, p.ty) } }
+                        val m = GazeModel.fit(trX, trY, both, rightIsMeshRight, quad, lam, tzRef)
+                        val hp = points[hold]
+                        // Noktanın ortalama tahmini (kullanımda fiksasyon filtresi de ortalama alır)
+                        var sx = 0.0; var sy = 0.0
+                        val o = DoubleArray(2)
+                        for (s in hp.samples) { m.predict(s, o); sx += o[0]; sy += o[1] }
+                        sx /= hp.samples.size; sy /= hp.samples.size
+                        errSum += hypot(sx - hp.tx, sy - hp.ty); cnt++
+                    }
+                    val err = errSum / cnt * (if (quad) 1.04 else 1.0) // basit modeli hafifçe tercih et
+                    if (err < bestErr) { bestErr = err; best = quad to lam }
+                }
+            }
+            val (quad, lam) = best!!
+            val allX = points.flatMap { it.samples }
+            val allY = points.flatMap { p -> p.samples.map { doubleArrayOf(p.tx, p.ty) } }
+            return Fitted(GazeModel.fit(allX, allY, both, rightIsMeshRight, quad, lam, tzRef), bestErr)
+        }
+
+        /** Nokta içi tahmin saçılması → kullanımda beklenen kare başı gürültü (piksel). */
+        private fun noise(model: GazeModel, points: List<CalibPoint>): DoubleArray {
+            val sx = ArrayList<Double>(); val sy = ArrayList<Double>()
+            val o = DoubleArray(2)
+            for (p in points) {
+                if (p.samples.size < 4) continue
+                val preds = p.samples.map { model.predict(it, o).clone() }
+                val mx = preds.sumOf { it[0] } / preds.size; val my = preds.sumOf { it[1] } / preds.size
+                sx += sqrt(preds.sumOf { (it[0] - mx).let { d -> d * d } } / (preds.size - 1))
+                sy += sqrt(preds.sumOf { (it[1] - my).let { d -> d * d } } / (preds.size - 1))
+            }
+            return doubleArrayOf(median(sx.toDoubleArray()), median(sy.toDoubleArray()))
+        }
+
+        fun fit(points: List<CalibPoint>, rightIsMeshRight: Boolean, screenW: Int, screenH: Int): GazeCalibration {
+            require(points.size >= 6) { "En az 6 kalibrasyon noktası gerekli" }
+            val trimmed = points.map { CalibPoint(it.tx, it.ty, trim(it.samples)) }
+            val tzRef = median(trimmed.flatMap { p -> p.samples.map { it.tz } }.toDoubleArray())
+            val b = select(trimmed, true, rightIsMeshRight, tzRef)
+            val r = select(trimmed, false, rightIsMeshRight, tzRef)
+            // Gürültü tahmini kırpılmamış örneklerle (gerçek kullanım koşulu)
+            val minNoise = doubleArrayOf(screenW * 0.006, screenH * 0.004)
+            val nb = noise(b.model, points).let { doubleArrayOf(max(it[0], minNoise[0]), max(it[1], minNoise[1])) }
+            val nr = noise(r.model, points).let { doubleArrayOf(max(it[0], minNoise[0]), max(it[1], minNoise[1])) }
+            return GazeCalibration(b.model, r.model, nb, nr, screenW, screenH, b.cvErr)
+        }
     }
 }

@@ -1,80 +1,87 @@
-# Göz Kontrol — telefonu dokunmadan kontrol et
+# Dokunmasız — telefonu gözünle veya elinle kontrol et
 
-Arka planda çalışan bir Android uygulaması. Ön kamera ile yüzünü takip eder:
+Arka planda çalışan bir Android uygulaması. Ön kamera ile **iki ayrı moddan birinde** çalışır; modlar asla birbirine karışmaz, aynı anda yalnızca biri açıktır.
+
+<p>
+<img src="docs/home_dark_tr.jpg" width="200"> <img src="docs/home_light_en.jpg" width="200"> <img src="docs/settings_dark_tr.jpg" width="200">
+</p>
+
+## 👁 Göz modu
 
 | Hareket | Sonuç |
 |---|---|
-| 👁 **Sağ gözünü** (ve başını) oynat | Ekrandaki ok imleci takip eder |
-| 😉 **Sol gözünü kısa kırp** | Okun olduğu yere **tıklar** |
-| ✊ **Sol gözün kapalı kalsın** + sağ gözle oku gezdir | **Basılı tutar ve sürükler**, sol gözü açınca bırakır (uzun basma da böyle olur) |
-| 😌 **İki gözü birlikte kısa kapat** (~0.5 sn) | Seçtiğin eylem (varsayılan: **Geri**) |
-| 😴 **İki gözü uzun kapat** (~1.5 sn) | Seçtiğin eylem (varsayılan: **duraklat / devam**) |
-| 🤏 **Başparmak + işaret parmağını birleştir**, aşağı çek / yukarı çek | **Ses kıs / ses aç** |
-| 🔒 | Yalnızca kurulumda **kaydedilen yüz** ile çalışır |
+| Ekranda bir yere **bak** | Ok oraya gider; baktıkça daha da sabitlenir |
+| Bakarken **başını hafifçe çevir** | Oku milimetrik kaydırır (ince ayar) |
+| **Sol gözü kısa kırp** | Okun olduğu yere dokunur |
+| **Sol göz kapalı kalsın**, sağ gözle oku gezdir | Basılı tutar / sürükler, açınca bırakır |
+| **İki gözü kısa kapat** | Seçtiğin eylem (varsayılan: Geri) |
+| **İki gözü uzun kapat** | Seçtiğin eylem (varsayılan: Duraklat/Devam) |
 
-İki göz eylemleri ayarlardan seçilebilir: Geri, Ana ekran, Son uygulamalar, Bildirimler, Hızlı ayarlar, Sayfayı aşağı/yukarı kaydır, Ekran görüntüsü, Ekranı kilitle, Duraklat/devam.
-Normal (istemsiz) göz kırpmaları yok sayılır.
+Normal göz kırpmaları ve aşağı bakınca göz kapağının inmesi tıklama sayılmaz. İmleç kaynağı olarak **Bakış** (varsayılan) ya da en hassas seçenek olan **Baş** seçilebilir.
+
+## ✋ El modu
+
+| Hareket | Sonuç |
+|---|---|
+| Açık avucunu kameraya göster ve oynat | Ok avucunu izler |
+| **Başparmak + orta parmak** kısa birleştir | Dokunma |
+| Birleşik tut ve elini oynat | Basılı tut / sürükle |
+| **Başparmak + işaret parmağı** birleştir, aşağı/yukarı çek | Ses kıs / aç |
+| Yumruk / ✌ işaretini tut | Seçtiğin eylemler (varsayılan: Geri / Ana ekran) |
+
+Dokunma parmağı ayarlardan değiştirilebilir (ses diğer parmağa geçer).
+
+## Ortak
+
+- 🔒 **Yüz kilidi:** yalnızca kayıtlı yüz görünürken çalışır (eşik kayıt sırasında kişiye göre ayarlanır).
+- 🧲 **Düğmelere yapışma:** dokunma en yakın tıklanabilir öğeye gider, öğe vurgulanır.
+- 🎨 **Açık / koyu / otomatik tema**, 🌐 **Türkçe, English, Русский, Türkmençe**.
+- Bildirimden duraklat, mod değiştir, durdur. Ekran kapanınca kamera kapanır.
 
 ## Kurulum (telefondan)
 
-1. Bu reponun **Releases** sayfasından en son `GozKontrol.apk` dosyasını indir ve kur (bilinmeyen kaynaklara izin vermen gerekebilir).
-2. Uygulamayı aç → **Kamera izni** ver.
-3. **Erişilebilirlik servisi**ni aç (Ayarlar → Erişilebilirlik → Göz Kontrol).
-   Anahtar gri ise / "kısıtlanmış ayar" diyorsa (Android 13+ dışarıdan kurulan uygulamalar): *Uygulama bilgisi → sağ üst ⋮ → Kısıtlanmış ayarlara izin ver*, sonra tekrar dene.
-4. **Kuruluma başla**:
-   1. **Yüz kaydı** – yüzünden 12 örnek alınır, ardından canlı benzerlik testi gösterilir.
-   2. **Göz kalibrasyonu** – sesli uyarılarla: gözler açık → sadece sol göz kapalı → iki göz kapalı. Böylece eşikler sana göre ayarlanır ve sol/sağ göz otomatik tanınır.
-   3. **Bakış kalibrasyonu** – ekranda dolaşan 11 kırmızı noktaya bak.
-   4. **Test** – oku dairelere götürüp sol gözünle "tıkla"; iyiyse **Kaydet**.
-5. **Göz kontrolünü başlat**. Uygulamayı kapatabilirsin; bildirimden duraklat / durdur.
+1. **Releases** sayfasından en son `Dokunmasiz.apk` dosyasını indir ve kur.
+2. Uygulamada **Kamera izni** ver ve **Erişilebilirlik servisi**ni aç.
+   Anahtar gri / "kısıtlanmış ayar" diyorsa: *Uygulama bilgisi → ⋮ → Kısıtlanmış ayarlara izin ver*.
+3. Modu seç ve büyük düğmeye bas; sihirbaz seni adım adım götürür:
+   - **Yüz kaydı** (16 örnek, canlı benzerlik testi)
+   - Göz modu: **göz kırpma kalibrasyonu** (canlı göz ölçerleri + 3 kırpma alıştırması) → **bakış kalibrasyonu** (15 nokta + 5 bağımsız doğrulama noktası, milimetre cinsinden doğruluk raporu) → **test alanı**
+   - El modu: **çimdik kalibrasyonu** → **hareket alanı** (merkez + 4 köşe) → **test alanı**
+4. Telefonu farklı tuttuğun için imleç kaydıysa: ana ekrandaki **Hızlı düzeltme** (5 nokta, ~8 sn).
 
-İpuçları: Telefonu dik (portre) tut, yüzün iyi aydınlatılsın, kalibrasyondaki mesafede kullan. İmleç kayıyorsa *Gelişmiş kontroller*den hassasiyeti / yumuşatmayı değiştir ya da yeniden kalibre et.
+## Nasıl çalışıyor (teknik)
 
-## Teknik yapı
+**Ölçüm:** Ön kameranın sensör gürültüsü altında MediaPipe iris konumu kare başına ekranda ~4–5 mm sapma üretir (bkz. `FilterSimulationTest`); baş pozu bunun ~20'de biri kadar gürültülüdür. Tasarım buna göre yapıldı:
 
-- **Dil / UI:** Kotlin, Jetpack Compose — minSdk 26 (Android 8.0), targetSdk 35
-- **Kamera:** CameraX, ön kamera, ~640×480 analiz
-- **Yüz, iris, göz kırpma:** [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (478 nokta + `eyeBlinkLeft/Right` blendshape'leri)
-- **El / çimdik:** MediaPipe Hand Landmarker (başparmak ucu 4 ↔ işaret ucu 8)
-- **Yüz doğrulama:** MobileFaceNet (TensorFlow Lite, 192 boyutlu gömme, kosinüs benzerliği)
-- **İmleç / tıklama / sürükleme:** AccessibilityService — `TYPE_ACCESSIBILITY_OVERLAY` ok imleci, `dispatchGesture` + `continueStroke` ile kesintisiz sürükleme
-- **Arka plan:** `camera` tipinde ön plan servisi (bildirimle)
-- **Bakış modeli:** iris konumu (göz köşelerine göre) + baş yönü (burun/göz geometrisi) → ekran koordinatı, ridge regresyon; One Euro filtresi ile yumuşatma
+- **Bakış modeli** (`GazeModel.kt`): fiziksel özellikler — baş konumu, mesafe × baş yönü, mesafe × iki gözün ortalama iris kayması (MediaPipe yüz dönüşüm matrisinden 3B poz). Sırt regresyonu; λ ve karesel terimler **bir-noktayı-dışarıda-bırak çapraz doğrulama** ile seçilir. Sol göz kapalıyken (sürükleme) ayrı "yalnız sağ göz" modeli kesintisiz devralır.
+- **Fiksasyon filtresi** (`Filters.kt`): göz sıçrar ve durur. Durduğu sürece örneklerin ortalaması alınır (bakıldıkça daha sabit), istatistiksel olarak anlamlı sıçramada hemen yeni noktaya geçilir; tek karelik aykırı değerlere karşı medyan + kırpma, ışık değişimine karşı uyarlamalı gürültü tahmini.
+  Simülasyonda: titreme **113 → 6 mm/s**, hata **3,5 → 1,3 mm**, yeni noktaya oturma **~170 ms**.
+- **Göz kapağı tabanı** bakış yüksekliğine bağlı öğrenilir: aşağı bakmak kırpma sanılmaz.
+- **İmleç çizimi** ekran yenileme hızında (60/90/120 Hz) hedefe süzülür; kamera 30 fps olsa da akıcıdır.
+- **El**: avuç merkezi (parmaklar oynasa da kararlı), 3B el koordinatlarında çimdik mesafesi (eli döndürmekten etkilenmez), kişisel eşikler, mm cinsinden ayarlı One Euro + ölü bölge.
+
+**Yapı:** Kotlin + Jetpack Compose (Material 3, özel tasarım sistemi), CameraX (720p, 30 fps), MediaPipe Face/Hand Landmarker, MobileFaceNet (TFLite), AccessibilityService (`dispatchGesture` + `continueStroke`), kamera tipinde ön plan servisi. minSdk 26.
 
 ```
 app/src/main/java/com/begenc/phonecontrol/
-├─ core/      platformdan bağımsız mantık (birim testli)
-│   ├─ Observations.kt       yüz/el ölçümleri, göz açıklığı, bakış özellikleri
-│   ├─ GazeModel.kt          kalibrasyon regresyonu + imleç eşleyici
-│   ├─ EyeGestureMachine.kt  tıklama / sürükleme / iki göz durum makinesi
-│   ├─ EyeProfile.kt         kişisel göz eşikleri, kalibrasyon hesabı
-│   ├─ PinchVolume.kt        çimdik → ses, yüz doğrulayıcı
-│   └─ OneEuroFilter.kt
-├─ vision/    CameraX + MediaPipe + MobileFaceNet
-├─ control/   ön plan servisi, erişilebilirlik servisi, ok imleci
-├─ data/      ayarlar ve profil (SharedPreferences, yalnızca cihazda)
-└─ ui/        Compose ekranları (ana ekran, kurulum sihirbazı)
+├─ core/     platformdan bağımsız mantık (birim testli + simülasyon)
+├─ vision/   CameraX + MediaPipe + MobileFaceNet
+├─ control/  EyeController / HandController, servisler, imleç katmanı, hedef bulucu
+├─ data/     ayarlar, profiller, dil
+└─ ui/       tasarım sistemi, ana ekran, ayarlar, kurulum sihirbazları, test alanı
 ```
 
 ## Derleme
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest --tests 'com.begenc.phonecontrol.core.*' assembleDebug
 ```
-
-Model dosyaları (`face_landmarker.task`, `hand_landmarker.task`, `mobile_face_net.tflite`) ilk derlemede otomatik indirilir (`downloadModels` görevi), repoya eklenmez.
-Her `main` push'unda GitHub Actions testleri çalıştırır, APK'yı derler ve yeni bir Release olarak yayınlar.
-APK sabit bir debug anahtarıyla (`keystore/debug.keystore`, şifre `android`) imzalanır; böylece yeni sürümler eskisinin üzerine kurulur. Mağazaya koymak istersen kendi gizli anahtarını kullan.
+Modeller ilk derlemede indirilir. Arayüz ekran görüntüleri (Robolectric) için: `./gradlew testDebugUnitTest --tests '*ScreenshotTest*'` → `build/screens/`.
+Her `main` gönderiminde GitHub Actions APK'yı derleyip Release olarak yayınlar.
 
 ## Gizlilik ve sınırlar
 
-- Kamera görüntüsü **yalnızca cihazda** işlenir; hiçbir yere gönderilmez, kaydedilmez. Yüz kaydı sadece sayısal bir vektör olarak saklanır.
-- Ön kamerayla bakış takibi yaklaşık bir yöntemdir: imleç gözle birlikte baş hareketini de kullanır. Küçük düğmeler için başını hafifçe oynatman gerekebilir.
-- Yüz kilidi canlılık testi yapmaz; birinin fotoğrafın ile kandırılması teorik olarak mümkündür. Banka/şifre koruması yerine geçmez.
-- Kamera sürekli açık olduğu için pil tüketimi artar; ekran kapanınca kamera otomatik kapanır.
-
-## Model kaynakları
-
-- MediaPipe Face/Hand Landmarker — Google, Apache 2.0
-- MobileFaceNet TFLite — [estebanuri/face_recognition](https://github.com/estebanuri/face_recognition) projesinden (sirius-ai/MobileFaceNet_TF tabanlı)
+- Kamera görüntüsü **yalnızca cihazda** işlenir, kaydedilmez, gönderilmez.
+- Ön kamerayla bakış takibi fiziksel olarak ~0,5–1 cm doğrulukla sınırlıdır; küçük düğmeler için *düğmelere yapışma* ve *baş ile ince ayar* bu yüzden var. En yüksek hassasiyet: imleç kaynağı **Baş**.
+- Yüz kilidi canlılık testi yapmaz; banka/şifre koruması yerine geçmez.
+- Kamera sürekli açık olduğundan pil tüketimi artar.

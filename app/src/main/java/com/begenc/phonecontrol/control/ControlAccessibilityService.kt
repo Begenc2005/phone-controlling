@@ -6,19 +6,27 @@ import android.content.Context
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Point
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.Surface
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import com.begenc.phonecontrol.data.BlinkAction
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import com.begenc.phonecontrol.data.Action
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
 
 /**
- * Ekrana ok imlecini çizer ve tıklama / sürükleme / sistem eylemlerini enjekte eder.
- * Tüm public metotlar ana iş parçacığında çağrılmalıdır.
+ * İmleç katmanını çizer, dokunma/sürükleme/sistem eylemlerini enjekte eder ve tıklanabilir
+ * öğeleri izleyerek "hedefe yapışma" sağlar. Public metotlar ana iş parçacığında çağrılmalı.
  */
 class ControlAccessibilityService : AccessibilityService() {
 
@@ -28,18 +36,18 @@ class ControlAccessibilityService : AccessibilityService() {
 
         fun isEnabled(ctx: Context): Boolean {
             val enabled = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-            val me = "${ctx.packageName}/${ControlAccessibilityService::class.java.name}"
-            val meShort = "${ctx.packageName}/.control.ControlAccessibilityService"
-            return enabled.split(':').any { it.equals(me, true) || it.equals(meShort, true) }
+            val full = "${ctx.packageName}/${ControlAccessibilityService::class.java.name}"
+            val short = "${ctx.packageName}/.control.ControlAccessibilityService"
+            return enabled.split(':').any { it.equals(full, true) || it.equals(short, true) }
         }
 
-        private const val SEG_MS = 50L
+        private const val SEG_MS = 40L
     }
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
-    private var cursor: CursorView? = null
-    private var lp: WindowManager.LayoutParams? = null
+    private var overlay: CursorOverlayView? = null
+    val targets = TargetFinder(this)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -47,181 +55,258 @@ class ControlAccessibilityService : AccessibilityService() {
         instance = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (overlay != null) targets.requestRefresh()
+    }
+
     override fun onInterrupt() {}
 
     override fun onDestroy() {
         instance = null
-        hideCursor()
+        removeOverlay()
+        targets.close()
         super.onDestroy()
+    }
+
+    // ---------------- Ekran ----------------
+
+    fun rotation(): Int = @Suppress("DEPRECATION") wm.defaultDisplay.rotation
+
+    /** Doğal (dik) yönelimde ekran boyutu. */
+    fun naturalSize(): Point {
+        val p = Point()
+        if (Build.VERSION.SDK_INT >= 30) {
+            val b = wm.maximumWindowMetrics.bounds; p.set(b.width(), b.height())
+        } else {
+            @Suppress("DEPRECATION") wm.defaultDisplay.getRealSize(p)
+        }
+        val r = rotation()
+        if (r == Surface.ROTATION_90 || r == Surface.ROTATION_270) p.set(p.y, p.x)
+        return p
     }
 
     // ---------------- İmleç ----------------
 
-    fun screenSize(): Point {
-        val p = Point()
-        if (Build.VERSION.SDK_INT >= 30) {
-            val b = wm.maximumWindowMetrics.bounds
-            p.set(b.width(), b.height())
-        } else {
-            @Suppress("DEPRECATION") wm.defaultDisplay.getRealSize(p)
+    private fun ensureOverlay(): CursorOverlayView? {
+        overlay?.let { return it }
+        val v = CursorOverlayView(this)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            if (Build.VERSION.SDK_INT >= 30) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
-        return p
+        return try { wm.addView(v, lp); overlay = v; targets.requestRefresh(); v } catch (_: Exception) { null }
     }
 
-    fun showCursor(x: Float, y: Float, state: CursorState, progress: Float) {
-        var v = cursor
-        if (v == null) {
-            v = CursorView(this)
-            val params = WindowManager.LayoutParams(
-                v.sizePx, v.sizePx,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                if (Build.VERSION.SDK_INT >= 28) {
-                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
-            try { wm.addView(v, params) } catch (_: Exception) { return }
-            cursor = v; lp = params
-        }
-        v.state = state
-        v.progress = progress
-        val params = lp ?: return
-        params.x = (x - v.pad).toInt()
-        params.y = (y - v.pad).toInt()
-        try { wm.updateViewLayout(v, params) } catch (_: Exception) {}
+    private fun removeOverlay() {
+        overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        overlay = null
     }
 
-    fun hideCursor() {
-        cursor?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        cursor = null; lp = null
+    fun showCursor(x: Float, y: Float, state: CursorState, progress: Float, tauMs: Float, magnet: Boolean, magnetRadiusPx: Float) {
+        val v = ensureOverlay() ?: return
+        v.tauMs = tauMs
+        v.state = state; v.progress = progress
+        v.setTarget(x, y)
+        v.setHighlight(if (magnet && state != CursorState.DRAGGING && state != CursorState.PAUSED) targets.find(x, y, magnetRadiusPx)?.rect else null)
     }
+
+    fun hideCursor() { overlay?.hide() }
+
+    fun stopOverlay() = removeOverlay()
 
     // ---------------- Dokunma ----------------
 
-    fun tap(x: Float, y: Float) {
+    /** Hedefe yapışarak dokun. */
+    fun tap(x: Float, y: Float, magnet: Boolean, magnetRadiusPx: Float) {
+        var px = x; var py = y
+        if (magnet) targets.find(x, y, magnetRadiusPx)?.let { px = it.x; py = it.y }
         cancelDrag()
-        val path = Path().apply { moveTo(x.coerceAtLeast(0f), y.coerceAtLeast(0f)) }
-        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build()
-        dispatchGesture(g, null, main)
+        val path = Path().apply { moveTo(px.coerceAtLeast(0f), py.coerceAtLeast(0f)) }
+        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 55)).build(), null, main)
+        overlay?.showRipple(px, py)
     }
 
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
         cancelDrag()
-        val path = Path().apply {
-            moveTo(x1.coerceAtLeast(0f), y1.coerceAtLeast(0f)); lineTo(x2.coerceAtLeast(0f), y2.coerceAtLeast(0f))
-        }
+        val path = Path().apply { moveTo(max(0f, x1), max(0f, y1)); lineTo(max(0f, x2), max(0f, y2)) }
         dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, durationMs)).build(), null, main)
     }
 
-    // Sürükleme: parmak kalkmadan ardışık 50 ms'lik parçalar (continueStroke) gönderilir.
+    // Sürükleme: parmak kalkmadan ardışık 40 ms'lik parçalar (continueStroke).
     private var dragActive = false
-    private var dragInFlight = false
-    private var dragStroke: GestureDescription.StrokeDescription? = null
+    private var inFlight = false
+    private var stroke: GestureDescription.StrokeDescription? = null
     private var lastX = 0f; private var lastY = 0f
     private var pendX = 0f; private var pendY = 0f; private var hasPending = false
     private var endPending = false
     private var flip = false
-    private var dragGen = 0
+    private var gen = 0
 
     fun dragStart(x: Float, y: Float) {
         cancelDrag()
         dragActive = true
-        lastX = x.coerceAtLeast(0f); lastY = y.coerceAtLeast(0f)
-        dragStroke = null
-        sendSegment(lastX, lastY, true)
+        lastX = max(0f, x); lastY = max(0f, y)
+        stroke = null
+        send(lastX, lastY, true)
     }
 
     fun dragMove(x: Float, y: Float) {
         if (!dragActive) return
         pendX = x; pendY = y; hasPending = true
-        if (!dragInFlight) pump()
+        if (!inFlight) pump()
     }
 
     fun dragEnd(x: Float, y: Float) {
         if (!dragActive) return
         pendX = x; pendY = y; hasPending = true; endPending = true
-        if (!dragInFlight) pump()
+        if (!inFlight) pump()
     }
 
-    private fun cancelDrag() {
-        dragActive = false; dragInFlight = false; dragStroke = null
-        hasPending = false; endPending = false; dragGen++
-    }
+    /** Süren bir sürüklemeyi bulunduğu yerde bitir (mod değişimi vb.). */
+    fun endDragHere() { if (dragActive) dragEnd(lastX, lastY) }
+
+    private fun cancelDrag() { dragActive = false; inFlight = false; stroke = null; hasPending = false; endPending = false; gen++ }
 
     private fun pump() {
-        if (!dragActive || dragInFlight) return
+        if (!dragActive || inFlight) return
         val tx = if (hasPending) pendX else lastX
         val ty = if (hasPending) pendY else lastY
         hasPending = false
-        if (endPending) {
-            endPending = false
-            sendSegment(tx, ty, false)
-            dragActive = false
-        } else {
-            sendSegment(tx, ty, true) // hareket yoksa aynı yerde basılı tutmaya devam
-        }
+        if (endPending) { endPending = false; send(tx, ty, false); dragActive = false } else send(tx, ty, true)
     }
 
-    private fun sendSegment(toX: Float, toY: Float, willContinue: Boolean) {
-        var tx = toX.coerceAtLeast(0f); var ty = toY.coerceAtLeast(0f)
+    private fun send(toX: Float, toY: Float, willContinue: Boolean) {
+        var tx = max(0f, toX); var ty = max(0f, toY)
+        // Bir parçada en fazla ~60 px: hızlı imleç sıçramaları uygulamalarda "fırlatma" yaratmasın
+        val dist = hypot(tx - lastX, ty - lastY)
+        val maxStep = 60f
+        if (dist > maxStep && willContinue) { tx = lastX + (tx - lastX) * maxStep / dist; ty = lastY + (ty - lastY) * maxStep / dist; pendX = toX; pendY = toY; hasPending = true }
         if (abs(tx - lastX) < 0.5f && abs(ty - lastY) < 0.5f) {
-            // Boş yol kabul edilmez; görünmez 0.6 px'lik titreşimle aynı noktada kalınır.
             tx = lastX + if (flip) 0.6f else -0.6f
             if (tx < 0f) tx = lastX + 0.6f
             ty = lastY; flip = !flip
         }
         val path = Path().apply { moveTo(lastX, lastY); lineTo(tx, ty) }
-        val prev = dragStroke
-        val stroke = try {
+        val prev = stroke
+        val s = try {
             if (prev == null) GestureDescription.StrokeDescription(path, 0, SEG_MS, willContinue)
             else prev.continueStroke(path, 0, SEG_MS, willContinue)
         } catch (_: Exception) { cancelDrag(); return }
-        dragStroke = if (willContinue) stroke else null
+        stroke = if (willContinue) s else null
         lastX = tx; lastY = ty
-        dragInFlight = true
-        val gen = dragGen
-        val ok = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                if (gen != dragGen) return
-                dragInFlight = false
-                pump()
-            }
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                if (gen != dragGen) return
-                cancelDrag()
-            }
+        inFlight = true
+        val g = gen
+        val ok = dispatchGesture(GestureDescription.Builder().addStroke(s).build(), object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) { if (g == gen) { inFlight = false; pump() } }
+            override fun onCancelled(gestureDescription: GestureDescription?) { if (g == gen) cancelDrag() }
         }, main)
         if (!ok) cancelDrag()
     }
 
     // ---------------- Sistem eylemleri ----------------
 
-    fun perform(action: BlinkAction, x: Float, y: Float) {
-        val size = screenSize()
-        when (action) {
-            BlinkAction.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
-            BlinkAction.HOME -> performGlobalAction(GLOBAL_ACTION_HOME)
-            BlinkAction.RECENTS -> performGlobalAction(GLOBAL_ACTION_RECENTS)
-            BlinkAction.NOTIFICATIONS -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-            BlinkAction.QUICK_SETTINGS -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
-            BlinkAction.SCREENSHOT -> if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
-            BlinkAction.LOCK_SCREEN -> if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
-            BlinkAction.SCROLL_DOWN -> {
-                val sx = x.coerceIn(size.x * 0.1f, size.x * 0.9f)
-                swipe(sx, size.y * 0.72f, sx, size.y * 0.32f, 280)
-            }
-            BlinkAction.SCROLL_UP -> {
-                val sx = x.coerceIn(size.x * 0.1f, size.x * 0.9f)
-                swipe(sx, size.y * 0.32f, sx, size.y * 0.72f, 280)
-            }
-            BlinkAction.NONE, BlinkAction.TOGGLE_PAUSE -> Unit
+    fun perform(a: Action, x: Float, y: Float) {
+        val p = Point()
+        if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.let { p.set(it.width(), it.height()) }
+        else @Suppress("DEPRECATION") wm.defaultDisplay.getRealSize(p)
+        val sx = x.coerceIn(p.x * 0.15f, p.x * 0.85f)
+        when (a) {
+            Action.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
+            Action.HOME -> performGlobalAction(GLOBAL_ACTION_HOME)
+            Action.RECENTS -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+            Action.NOTIFICATIONS -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            Action.QUICK_SETTINGS -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            Action.SCREENSHOT -> if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            Action.LOCK_SCREEN -> if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            Action.SCROLL_DOWN -> swipe(sx, p.y * 0.70f, sx, p.y * 0.30f, 300)
+            Action.SCROLL_UP -> swipe(sx, p.y * 0.30f, sx, p.y * 0.70f, 300)
+            Action.VOLUME_UP, Action.VOLUME_DOWN, Action.NONE, Action.TOGGLE_PAUSE -> Unit
         }
+    }
+}
+
+/**
+ * Ekrandaki tıklanabilir öğelerin konumlarını arka planda toplar; imlece en uygun hedefi bulur.
+ * İmleç bir öğenin içindeyse o öğe; değilse belirli yarıçaptaki en yakın küçük öğe seçilir.
+ */
+class TargetFinder(private val service: AccessibilityService) {
+    class Target(val rect: Rect, val x: Float, val y: Float)
+
+    private val thread = HandlerThread("targets").apply { start() }
+    private val handler = Handler(thread.looper)
+    @Volatile private var rects: List<Rect> = emptyList()
+    @Volatile private var scheduled = false
+    private var lastRun = 0L
+
+    fun requestRefresh() {
+        if (scheduled) return
+        scheduled = true
+        val wait = max(0L, 250L - (SystemClock.uptimeMillis() - lastRun))
+        handler.postDelayed({ scheduled = false; lastRun = SystemClock.uptimeMillis(); refresh() }, wait)
+    }
+
+    fun close() = thread.quitSafely()
+
+    private fun refresh() {
+        val out = ArrayList<Rect>()
+        try {
+            val covered = ArrayList<Rect>()
+            val wins = service.windows
+            if (wins.isNullOrEmpty()) {
+                service.rootInActiveWindow?.let { collect(it, out, covered, 0) }
+            } else {
+                for (w in wins.sortedByDescending { it.layer }) { // üstten alta
+                    if (w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
+                    val root = w.root ?: continue
+                    collect(root, out, covered, 0)
+                    val b = Rect(); w.getBoundsInScreen(b); covered += b
+                }
+            }
+        } catch (_: Exception) {}
+        rects = out
+    }
+
+    private fun collect(n: AccessibilityNodeInfo, out: ArrayList<Rect>, covered: List<Rect>, depth: Int) {
+        if (depth > 45 || out.size > 700) return
+        if (!n.isVisibleToUser) return
+        if (n.isClickable || n.isLongClickable || n.isCheckable || n.isEditable) {
+            val r = Rect(); n.getBoundsInScreen(r)
+            val dm = service.resources.displayMetrics
+            val tooBig = r.width().toLong() * r.height() > dm.widthPixels.toLong() * dm.heightPixels * 0.35
+            if (!tooBig && r.width() > 4 && r.height() > 4 && covered.none { it.contains(r.centerX(), r.centerY()) }) out += r
+        }
+        for (i in 0 until n.childCount) {
+            val c = n.getChild(i) ?: continue
+            collect(c, out, covered, depth + 1)
+            @Suppress("DEPRECATION") if (Build.VERSION.SDK_INT < 33) c.recycle()
+        }
+    }
+
+    fun find(x: Float, y: Float, radius: Float): Target? {
+        var best: Rect? = null; var bestD = Float.MAX_VALUE; var bestArea = Long.MAX_VALUE
+        val xi = x.toInt(); val yi = y.toInt()
+        for (r in rects) {
+            val dx = max(0f, max(r.left - x, x - r.right)); val dy = max(0f, max(r.top - y, y - r.bottom))
+            val dd = hypot(dx, dy)
+            if (dd > radius) continue
+            val area = r.width().toLong() * r.height()
+            // İçeride olanlar arasında en küçüğü; dışarıdakiler arasında en yakını
+            if (dd < bestD - 0.5f || (abs(dd - bestD) <= 0.5f && area < bestArea)) { best = r; bestD = dd; bestArea = area }
+        }
+        val r = best ?: return null
+        if (r.contains(xi, yi)) return Target(r, x, y)
+        // Dışındaysa: küçük öğenin ortasına, büyük öğenin en yakın iç noktasına
+        val inset = 6f
+        val tx = if (r.width() < radius * 2) r.exactCenterX() else x.coerceIn(r.left + inset, r.right - inset)
+        val ty = if (r.height() < radius * 2) r.exactCenterY() else y.coerceIn(r.top + inset, r.bottom - inset)
+        return Target(r, tx, ty)
     }
 }

@@ -1,104 +1,209 @@
 package com.begenc.phonecontrol.data
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.os.LocaleList
+import androidx.annotation.StringRes
+import com.begenc.phonecontrol.R
 import com.begenc.phonecontrol.core.EyeProfile
-import com.begenc.phonecontrol.core.GazeModel
+import com.begenc.phonecontrol.core.GazeCalibration
+import com.begenc.phonecontrol.core.HandProfile
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import java.util.Locale
 
-enum class BlinkAction(val label: String) {
-    NONE("Hiçbir şey"),
-    BACK("Geri"),
-    HOME("Ana ekran"),
-    RECENTS("Son uygulamalar"),
-    NOTIFICATIONS("Bildirim panelini aç"),
-    QUICK_SETTINGS("Hızlı ayarlar"),
-    SCROLL_DOWN("Sayfayı aşağı kaydır"),
-    SCROLL_UP("Sayfayı yukarı kaydır"),
-    SCREENSHOT("Ekran görüntüsü al"),
-    LOCK_SCREEN("Ekranı kilitle"),
-    TOGGLE_PAUSE("Kontrolü duraklat / devam"),
+enum class ControlMode { EYE, HAND }
+enum class ThemeMode(@StringRes val label: Int) { SYSTEM(R.string.theme_system), LIGHT(R.string.theme_light), DARK(R.string.theme_dark) }
+
+enum class AppLanguage(val tag: String, val nativeName: String) {
+    SYSTEM("", ""), TR("tr", "Türkçe"), EN("en", "English"), RU("ru", "Русский"), TK("tk", "Türkmençe"),
+}
+
+enum class PointerSource(@StringRes val label: Int, @StringRes val hint: Int) {
+    GAZE(R.string.source_gaze, R.string.source_gaze_hint),
+    HEAD(R.string.source_head, R.string.source_head_hint),
+}
+
+enum class Action(@StringRes val label: Int) {
+    NONE(R.string.act_none),
+    BACK(R.string.act_back),
+    HOME(R.string.act_home),
+    RECENTS(R.string.act_recents),
+    NOTIFICATIONS(R.string.act_notifications),
+    QUICK_SETTINGS(R.string.act_quick_settings),
+    SCROLL_DOWN(R.string.act_scroll_down),
+    SCROLL_UP(R.string.act_scroll_up),
+    VOLUME_UP(R.string.act_volume_up),
+    VOLUME_DOWN(R.string.act_volume_down),
+    SCREENSHOT(R.string.act_screenshot),
+    LOCK_SCREEN(R.string.act_lock),
+    TOGGLE_PAUSE(R.string.act_pause),
 }
 
 data class AppSettings(
-    val bothShortAction: BlinkAction = BlinkAction.BACK,
-    val bothLongAction: BlinkAction = BlinkAction.TOGGLE_PAUSE,
-    /** İmleç hassasiyeti (merkezden büyütme) */
-    val gain: Float = 1.0f,
+    val mode: ControlMode = ControlMode.EYE,
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    // Göz modu
+    val pointerSource: PointerSource = PointerSource.GAZE,
+    /** Bakış modunda başla ince ayar gücü 0..1 */
+    val headAssist: Float = 0.5f,
     /** 0 çevik .. 1 çok yumuşak */
-    val smoothing: Float = 0.55f,
-    val holdMs: Int = 600,
-    val minWinkMs: Int = 180,
+    val eyeSmooth: Float = 0.5f,
+    /** 0 hızlı tepki .. 1 çok kararlı */
+    val eyeStability: Float = 0.5f,
+    val headSensitivity: Float = 1f,
+    val magnet: Boolean = true,
+    val holdMs: Int = 650,
+    val minWinkMs: Int = 160,
     val bothMinMs: Int = 450,
     val bothLongMs: Int = 1500,
-    val faceThreshold: Float = 0.50f,
+    val bothShort: Action = Action.BACK,
+    val bothLong: Action = Action.TOGGLE_PAUSE,
+    // El modu
+    val clickWithMiddle: Boolean = true,
+    val handSensitivity: Float = 1f,
+    val handSmooth: Float = 0.5f,
+    val pinchHoldMs: Int = 450,
+    val fistAction: Action = Action.BACK,
+    val victoryAction: Action = Action.HOME,
+    val handVolume: Boolean = true,
+    // Ortak
     val faceLock: Boolean = true,
-    val volumeGesture: Boolean = true,
+    val faceThreshold: Float = 0.5f,
     val haptics: Boolean = true,
+    val sounds: Boolean = true,
 )
 
 object SettingsStore {
-    const val PREFS = "settings"
+    private const val PREFS = "settings"
 
-    fun prefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun prefs(ctx: Context): SharedPreferences = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private inline fun <reified E : Enum<E>> SharedPreferences.enum(key: String, def: E): E =
+        runCatching { enumValueOf<E>(getString(key, def.name)!!) }.getOrDefault(def)
 
     fun load(ctx: Context): AppSettings {
         val p = prefs(ctx); val d = AppSettings()
-        fun action(key: String, def: BlinkAction) =
-            runCatching { BlinkAction.valueOf(p.getString(key, def.name)!!) }.getOrDefault(def)
         return AppSettings(
-            bothShortAction = action("bothShort", d.bothShortAction),
-            bothLongAction = action("bothLong", d.bothLongAction),
-            gain = p.getFloat("gain", d.gain),
-            smoothing = p.getFloat("smoothing", d.smoothing),
+            mode = p.enum("mode", d.mode),
+            theme = p.enum("theme", d.theme),
+            language = p.enum("language", d.language),
+            pointerSource = p.enum("pointerSource", d.pointerSource),
+            headAssist = p.getFloat("headAssist", d.headAssist),
+            eyeSmooth = p.getFloat("eyeSmooth", d.eyeSmooth),
+            eyeStability = p.getFloat("eyeStability", d.eyeStability),
+            headSensitivity = p.getFloat("headSensitivity", d.headSensitivity),
+            magnet = p.getBoolean("magnet", d.magnet),
             holdMs = p.getInt("holdMs", d.holdMs),
             minWinkMs = p.getInt("minWinkMs", d.minWinkMs),
             bothMinMs = p.getInt("bothMinMs", d.bothMinMs),
             bothLongMs = p.getInt("bothLongMs", d.bothLongMs),
-            faceThreshold = p.getFloat("faceThreshold", d.faceThreshold),
+            bothShort = p.enum("bothShort", d.bothShort),
+            bothLong = p.enum("bothLong", d.bothLong),
+            clickWithMiddle = p.getBoolean("clickWithMiddle", d.clickWithMiddle),
+            handSensitivity = p.getFloat("handSensitivity", d.handSensitivity),
+            handSmooth = p.getFloat("handSmooth", d.handSmooth),
+            pinchHoldMs = p.getInt("pinchHoldMs", d.pinchHoldMs),
+            fistAction = p.enum("fistAction", d.fistAction),
+            victoryAction = p.enum("victoryAction", d.victoryAction),
+            handVolume = p.getBoolean("handVolume", d.handVolume),
             faceLock = p.getBoolean("faceLock", d.faceLock),
-            volumeGesture = p.getBoolean("volumeGesture", d.volumeGesture),
+            faceThreshold = p.getFloat("faceThreshold", d.faceThreshold),
             haptics = p.getBoolean("haptics", d.haptics),
+            sounds = p.getBoolean("sounds", d.sounds),
         )
     }
 
     fun save(ctx: Context, s: AppSettings) {
         prefs(ctx).edit()
-            .putString("bothShort", s.bothShortAction.name)
-            .putString("bothLong", s.bothLongAction.name)
-            .putFloat("gain", s.gain)
-            .putFloat("smoothing", s.smoothing)
+            .putString("mode", s.mode.name)
+            .putString("theme", s.theme.name)
+            .putString("language", s.language.name)
+            .putString("pointerSource", s.pointerSource.name)
+            .putFloat("headAssist", s.headAssist)
+            .putFloat("eyeSmooth", s.eyeSmooth)
+            .putFloat("eyeStability", s.eyeStability)
+            .putFloat("headSensitivity", s.headSensitivity)
+            .putBoolean("magnet", s.magnet)
             .putInt("holdMs", s.holdMs)
             .putInt("minWinkMs", s.minWinkMs)
             .putInt("bothMinMs", s.bothMinMs)
             .putInt("bothLongMs", s.bothLongMs)
-            .putFloat("faceThreshold", s.faceThreshold)
+            .putString("bothShort", s.bothShort.name)
+            .putString("bothLong", s.bothLong.name)
+            .putBoolean("clickWithMiddle", s.clickWithMiddle)
+            .putFloat("handSensitivity", s.handSensitivity)
+            .putFloat("handSmooth", s.handSmooth)
+            .putInt("pinchHoldMs", s.pinchHoldMs)
+            .putString("fistAction", s.fistAction.name)
+            .putString("victoryAction", s.victoryAction.name)
+            .putBoolean("handVolume", s.handVolume)
             .putBoolean("faceLock", s.faceLock)
-            .putBoolean("volumeGesture", s.volumeGesture)
+            .putFloat("faceThreshold", s.faceThreshold)
             .putBoolean("haptics", s.haptics)
+            .putBoolean("sounds", s.sounds)
             .apply()
+    }
+
+    fun update(ctx: Context, f: (AppSettings) -> AppSettings) = save(ctx, f(load(ctx)))
+
+    fun flow(ctx: Context): Flow<AppSettings> = callbackFlow {
+        val p = prefs(ctx)
+        val l = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(load(ctx)) }
+        p.registerOnSharedPreferenceChangeListener(l)
+        trySend(load(ctx))
+        awaitClose { p.unregisterOnSharedPreferenceChangeListener(l) }
     }
 }
 
-/** Kayıtlı yüz, göz profili ve bakış kalibrasyonu (yalnızca cihazda saklanır). */
+/** Kayıtlı yüz, göz profili, kalibrasyonlar (yalnızca cihazda saklanır). */
 object ProfileStore {
     private const val PREFS = "profile"
-    private fun p(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun prefs(ctx: Context): SharedPreferences = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun saveFace(ctx: Context, embeddings: List<FloatArray>) {
-        p(ctx).edit().putString("face", embeddings.joinToString(";") { e -> e.joinToString(",") }).apply()
-    }
+    fun saveFace(ctx: Context, embeddings: List<FloatArray>) =
+        prefs(ctx).edit().putString("face", embeddings.joinToString(";") { e -> e.joinToString(",") }).apply()
 
     fun loadFace(ctx: Context): List<FloatArray>? = try {
-        p(ctx).getString("face", null)?.takeIf { it.isNotEmpty() }?.split(";")?.map { row ->
-            row.split(",").map { it.toFloat() }.toFloatArray()
-        }
+        prefs(ctx).getString("face", null)?.takeIf { it.isNotEmpty() }?.split(";")?.map { row -> row.split(",").map { it.toFloat() }.toFloatArray() }
     } catch (_: Exception) { null }
 
-    fun saveEye(ctx: Context, e: EyeProfile) { p(ctx).edit().putString("eye", e.serialize()).apply() }
-    fun loadEye(ctx: Context): EyeProfile? = EyeProfile.deserialize(p(ctx).getString("eye", null))
+    fun saveEye(ctx: Context, e: EyeProfile) = prefs(ctx).edit().putString("eye2", e.encode()).apply()
+    fun loadEye(ctx: Context): EyeProfile? = EyeProfile.decode(prefs(ctx).getString("eye2", null))
 
-    fun saveGaze(ctx: Context, m: GazeModel) { p(ctx).edit().putString("gaze", m.serialize()).apply() }
-    fun loadGaze(ctx: Context): GazeModel? = GazeModel.deserialize(p(ctx).getString("gaze", null))
+    fun saveGaze(ctx: Context, g: GazeCalibration) = prefs(ctx).edit().putString("gaze2", g.encode()).apply()
+    fun loadGaze(ctx: Context): GazeCalibration? = GazeCalibration.decode(prefs(ctx).getString("gaze2", null))
 
-    fun clear(ctx: Context) { p(ctx).edit().clear().apply() }
+    fun saveHand(ctx: Context, h: HandProfile) = prefs(ctx).edit().putString("hand", h.encode()).apply()
+    fun loadHand(ctx: Context): HandProfile? = HandProfile.decode(prefs(ctx).getString("hand", null))
+
+    fun clearAll(ctx: Context) = prefs(ctx).edit().clear().apply()
+
+    fun flow(ctx: Context): Flow<Int> = callbackFlow {
+        var v = 0
+        val p = prefs(ctx)
+        val l = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(++v) }
+        p.registerOnSharedPreferenceChangeListener(l)
+        trySend(v)
+        awaitClose { p.unregisterOnSharedPreferenceChangeListener(l) }
+    }
+}
+
+/** Uygulama içi dil seçimi: Activity ve servislerin bağlamını seçilen dile sarar. */
+object LocaleHelper {
+    fun wrap(base: Context): Context {
+        val lang = runCatching {
+            AppLanguage.valueOf(base.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("language", "SYSTEM")!!)
+        }.getOrDefault(AppLanguage.SYSTEM)
+        if (lang == AppLanguage.SYSTEM) return base
+        val locale = Locale.forLanguageTag(lang.tag)
+        Locale.setDefault(locale)
+        val cfg = Configuration(base.resources.configuration)
+        cfg.setLocales(LocaleList(locale))
+        return ContextWrapper(base.createConfigurationContext(cfg))
+    }
 }

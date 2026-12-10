@@ -1,0 +1,342 @@
+package com.begenc.phonecontrol.control
+
+import com.begenc.phonecontrol.core.EyeGestureMachine
+import com.begenc.phonecontrol.core.EyeProfile
+import com.begenc.phonecontrol.core.EyeState
+import com.begenc.phonecontrol.core.FaceObs
+import com.begenc.phonecontrol.core.FaceVerifier
+import com.begenc.phonecontrol.core.FixationFilter
+import com.begenc.phonecontrol.core.GazeCalibration
+import com.begenc.phonecontrol.core.GestureConfig
+import com.begenc.phonecontrol.core.GestureEvent
+import com.begenc.phonecontrol.core.HandConfig
+import com.begenc.phonecontrol.core.HandEvent
+import com.begenc.phonecontrol.core.HandGestureMachine
+import com.begenc.phonecontrol.core.HandPose
+import com.begenc.phonecontrol.core.HandProfile
+import com.begenc.phonecontrol.core.OneEuroFilter
+import com.begenc.phonecontrol.core.PinchDetector
+import com.begenc.phonecontrol.core.PointerSmoother
+import com.begenc.phonecontrol.core.PositionHistory
+import com.begenc.phonecontrol.data.Action
+import com.begenc.phonecontrol.data.AppSettings
+import com.begenc.phonecontrol.data.PointerSource
+import com.begenc.phonecontrol.vision.FrameResult
+
+enum class CursorState { NORMAL, PRESSING, DRAGGING, PAUSED }
+
+enum class Status { STARTING, ACTIVE, PAUSED, NO_FACE, NO_HAND, WRONG_FACE, NEEDS_SETUP }
+
+/**
+ * Kontrolcülerin dış dünyaya etkileri. Koordinatlar DOĞAL (dik) yönelimdeki ekran pikselleridir;
+ * döndürme uygulaması gerçek ekrana çizerken yapılır.
+ */
+interface Actuator {
+    /** Doğal yönelimde ekran genişliği/yüksekliği (piksel). */
+    fun screenSize(): IntArray
+    fun pxPerMm(): Float
+    fun cursor(x: Float, y: Float, state: CursorState, progress: Float)
+    fun hideCursor()
+    fun tap(x: Float, y: Float)
+    fun dragStart(x: Float, y: Float)
+    fun dragMove(x: Float, y: Float)
+    fun dragEnd(x: Float, y: Float)
+    fun action(a: Action, x: Float, y: Float)
+    fun volume(direction: Int)
+    fun feedback(strong: Boolean)
+    fun requestEmbedding()
+    fun status(s: Status)
+}
+
+interface ModeController {
+    var paused: Boolean
+    fun onFrame(r: FrameResult)
+    fun applySettings(s: AppSettings)
+}
+
+/** Yüz kilidi: yalnızca kayıtlı yüz görünürken kontrol açık. */
+class FaceGate(enrolled: List<FloatArray>?, private var enabled: Boolean, threshold: Float, private val out: Actuator) {
+    private val verifier = enrolled?.let { FaceVerifier(it, threshold) }
+    private var lastRequest = 0L
+    private var lastFaceSeen = 0L
+
+    fun apply(s: AppSettings) { enabled = s.faceLock; verifier?.threshold = s.faceThreshold }
+
+    /** @return kontrol izinli mi */
+    fun update(r: FrameResult): Boolean {
+        val v = verifier ?: return true
+        if (!enabled) return true
+        val t = r.tMs
+        if (r.face != null) lastFaceSeen = t
+        r.embedding?.let { v.update(it) }
+        if (r.faceRan && r.face == null && t - lastFaceSeen > 2500) v.invalidate()
+        val interval = if (v.verified) 1300L else 350L
+        if (t - lastRequest > interval) { lastRequest = t; out.requestEmbedding() }
+        return v.verified
+    }
+
+    fun faceSeenRecently(t: Long) = t - lastFaceSeen < 2500
+}
+
+/** Ortak eylem çalıştırıcı (duraklatma dahil). */
+private fun runAction(a: Action, c: ModeController, out: Actuator, x: Float, y: Float, onPauseChanged: () -> Unit) {
+    when (a) {
+        Action.NONE -> Unit
+        Action.TOGGLE_PAUSE -> { c.paused = !c.paused; out.feedback(true); onPauseChanged() }
+        else -> if (!c.paused) { out.action(a, x, y); out.feedback(false) }
+    }
+}
+
+// =====================================================================================
+// GÖZ MODU
+// =====================================================================================
+
+class EyeController(
+    private val profile: EyeProfile,
+    private val cal: GazeCalibration?,
+    enrolled: List<FloatArray>?,
+    settings: AppSettings,
+    private val out: Actuator,
+) : ModeController {
+    private var s = settings
+    override var paused = false
+    private val gate = FaceGate(enrolled, settings.faceLock, settings.faceThreshold, out)
+    private val eyes = EyeState(profile)
+    private val machine = EyeGestureMachine()
+    private val history = PositionHistory()
+    private val pxPerMm = out.pxPerMm().toDouble()
+    private val fixation = FixationFilter(
+        (cal?.noiseBoth?.get(0) ?: 60.0), (cal?.noiseBoth?.get(1) ?: 80.0),
+    )
+    private val headX = OneEuroFilter(1.2, 30.0); private val headY = OneEuroFilter(1.2, 30.0)
+    private val headPointer = PointerSmoother(pxPerMm)
+    private var headRef: DoubleArray? = null
+    private var neutral: DoubleArray? = null
+    private val neutralAcc = ArrayList<DoubleArray>()
+    private var rightOffX = 0.0; private var rightOffY = 0.0; private var rightOffInit = false
+    private var cx = -1f; private var cy = -1f
+    private var noFace = 0
+    private val pb = DoubleArray(2); private val pr = DoubleArray(2)
+
+    init { applySettings(settings) }
+
+    override fun applySettings(s: AppSettings) {
+        this.s = s
+        gate.apply(s)
+        machine.cfg = GestureConfig(
+            minWinkMs = s.minWinkMs.toLong(), holdMs = s.holdMs.toLong(),
+            bothMinMs = s.bothMinMs.toLong(), bothLongMs = s.bothLongMs.toLong(),
+        )
+        fixation.windowMs = (550 + 700 * s.eyeSmooth).toLong()
+        val k = 0.85 + 0.35 * s.eyeStability
+        fixation.bigThreshold = 3.6 * k; fixation.smallThreshold = 2.0 * k
+        headPointer.minCutoff = 2.2 - 1.6 * s.eyeSmooth
+        headPointer.beta = 0.02
+        headPointer.leashMm = 0.3 + 0.8 * s.eyeStability
+    }
+
+    /** Baş yönü (fx, fy) yumuşatılmış. */
+    private fun head(t: Long, f: FaceObs): DoubleArray {
+        val g = f.gazeRaw()
+        return doubleArrayOf(headX.filter(g.fx, t), headY.filter(g.fy, t), g.tz)
+    }
+
+    fun recenter() { neutral = null; neutralAcc.clear() }
+
+    override fun onFrame(r: FrameResult) {
+        val t = r.tMs
+        val face = r.face
+        val allowed = gate.update(r)
+        if (face == null) {
+            if (++noFace == 6) { endDrag(); machine.reset(); eyes.reset(); fixation.reset(); out.hideCursor(); out.status(Status.NO_FACE) }
+            return
+        }
+        noFace = 0
+        if (!allowed) {
+            endDrag(); machine.reset(); out.hideCursor()
+            out.status(if (gate.faceSeenRecently(t)) Status.WRONG_FACE else Status.NO_FACE)
+            return
+        }
+        val scr = out.screenSize()
+        val w = scr[0].toFloat(); val h = scr[1].toFloat()
+        if (cx < 0) { cx = w / 2; cy = h / 2 }
+
+        eyes.update(face, cy / h)
+        val dragging = machine.phase == EyeGestureMachine.Phase.DRAGGING
+        val freeze = if (dragging) eyes.rightMovingWink else eyes.leftMoving || eyes.rightMoving
+        val hd = head(t, face)
+
+        if (!freeze) {
+            if (s.pointerSource == PointerSource.GAZE && cal != null) {
+                val g = face.gazeRaw()
+                val sx = w / cal.screenW; val sy = h / cal.screenH
+                cal.predict(g, false, pb); cal.predict(g, true, pr)
+                if (!dragging) {
+                    val dx = pb[0] - pr[0]; val dy = pb[1] - pr[1]
+                    if (!rightOffInit) { rightOffX = dx; rightOffY = dy; rightOffInit = true }
+                    else { rightOffX += (dx - rightOffX) * 0.04; rightOffY += (dy - rightOffY) * 0.04 }
+                }
+                val rawX = (if (dragging) pr[0] + rightOffX else pb[0]) * sx
+                val rawY = (if (dragging) pr[1] + rightOffY else pb[1]) * sy
+                fixation.update(t, rawX, rawY)
+                if (fixation.saccade || headRef == null) headRef = hd
+                // Baş ile ince ayar: aynı noktaya bakarken başı hafifçe çevirmek imleci hassasça kaydırır
+                val ref = headRef!!
+                val mm = hd[2] * 10.0 // cm → mm
+                val gain = s.headAssist * 1.1
+                val nx = (-(hd[0] - ref[0]) * mm * gain).coerceIn(-22.0, 22.0)
+                val ny = (-(hd[1] - ref[1]) * mm * gain).coerceIn(-22.0, 22.0)
+                cx = (fixation.x + nx * pxPerMm).toFloat()
+                cy = (fixation.y + ny * pxPerMm).toFloat()
+            } else {
+                // Baş ile işaretleme: nötr poza göre açı → ekran
+                if (neutral == null) {
+                    neutralAcc += hd
+                    if (neutralAcc.size >= 12) neutral = doubleArrayOf(neutralAcc.map { it[0] }.average(), neutralAcc.map { it[1] }.average())
+                    out.status(Status.STARTING)
+                    return
+                }
+                val n = neutral!!
+                val gx = (w / 2) / 0.17 * s.headSensitivity
+                val gy = (h / 2) / 0.21 * s.headSensitivity
+                headPointer.update(t, w / 2 - (hd[0] - n[0]) * gx, h / 2 - (hd[1] - n[1]) * gy)
+                cx = headPointer.x.toFloat(); cy = headPointer.y.toFloat()
+            }
+            cx = cx.coerceIn(0f, w - 1); cy = cy.coerceIn(0f, h - 1)
+            history.add(t, cx, cy)
+        }
+
+        val anchor = history.at(t - 90, cx, cy)
+        for (e in machine.update(t, eyes.leftClosed, eyes.rightClosed, anchor, cx, cy)) handle(e)
+
+        val state = when {
+            paused -> CursorState.PAUSED
+            machine.phase == EyeGestureMachine.Phase.DRAGGING -> CursorState.DRAGGING
+            machine.phase == EyeGestureMachine.Phase.LEFT_PENDING -> CursorState.PRESSING
+            else -> CursorState.NORMAL
+        }
+        val show = if (machine.phase == EyeGestureMachine.Phase.LEFT_PENDING) anchor else floatArrayOf(cx, cy)
+        out.cursor(show[0], show[1], state, machine.holdProgress(t))
+        out.status(if (paused) Status.PAUSED else Status.ACTIVE)
+    }
+
+    private fun handle(e: GestureEvent) {
+        when (e) {
+            GestureEvent.BothShort -> runAction(s.bothShort, this, out, cx, cy) { if (!paused) recenterIfHead() }
+            GestureEvent.BothLong -> runAction(s.bothLong, this, out, cx, cy) { if (!paused) recenterIfHead() }
+            else -> if (!paused) when (e) {
+                is GestureEvent.Tap -> { out.tap(e.x, e.y); out.feedback(false) }
+                is GestureEvent.DragStart -> { out.dragStart(e.x, e.y); out.feedback(true) }
+                is GestureEvent.DragMove -> out.dragMove(e.x, e.y)
+                is GestureEvent.DragEnd -> { out.dragEnd(e.x, e.y); out.feedback(false) }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun recenterIfHead() { if (s.pointerSource == PointerSource.HEAD) recenter() }
+
+    private fun endDrag() { if (machine.phase == EyeGestureMachine.Phase.DRAGGING) out.dragEnd(cx, cy) }
+
+    /** Test/kurulum ekranı için o anki göz kapanma düzeyleri. */
+    fun closures() = floatArrayOf(eyes.closureL, eyes.closureR)
+}
+
+// =====================================================================================
+// EL MODU
+// =====================================================================================
+
+class HandController(
+    private val profile: HandProfile,
+    enrolled: List<FloatArray>?,
+    settings: AppSettings,
+    private val out: Actuator,
+) : ModeController {
+    private var s = settings
+    override var paused = false
+    private val gate = FaceGate(enrolled, settings.faceLock, settings.faceThreshold, out)
+    private val pinch = PinchDetector(profile)
+    private val pxPerMm = out.pxPerMm()
+    private val machine = HandGestureMachine(pxPerMm = pxPerMm)
+    private val smoother = PointerSmoother(pxPerMm.toDouble())
+    private val history = PositionHistory()
+    private var cx = -1f; private var cy = -1f
+    private var lost = 0
+    private val tmp = DoubleArray(2)
+
+    init { applySettings(settings) }
+
+    override fun applySettings(s: AppSettings) {
+        this.s = s
+        gate.apply(s)
+        machine.cfg = HandConfig(holdMs = s.pinchHoldMs.toLong())
+        smoother.minCutoff = 2.4 - 1.8 * s.handSmooth
+        smoother.beta = 0.03 - 0.015 * s.handSmooth
+        smoother.leashMm = 0.25 + 0.6 * s.handSmooth
+    }
+
+    override fun onFrame(r: FrameResult) {
+        val t = r.tMs
+        val allowed = gate.update(r)
+        if (!allowed) {
+            endAll(); out.hideCursor()
+            out.status(if (gate.faceSeenRecently(t)) Status.WRONG_FACE else Status.NO_FACE)
+            return
+        }
+        val hand = r.hand
+        if (hand == null) {
+            if (++lost == 5) { endAll(); pinch.reset(); smoother.reset(); out.hideCursor(); out.status(Status.NO_HAND) }
+            return
+        }
+        lost = 0
+        pinch.update(hand)
+        val scr = out.screenSize()
+        val w = scr[0].toFloat(); val h = scr[1].toFloat()
+        tmp[0] = hand.palmX().toDouble(); tmp[1] = hand.palmY().toDouble()
+        profile.map.apply(tmp)
+        val sx = w / profile.screenW; val sy = h / profile.screenH
+        val gx = w / 2 + (tmp[0] * sx - w / 2) * s.handSensitivity
+        val gy = h / 2 + (tmp[1] * sy - h / 2) * s.handSensitivity
+        smoother.update(t, gx, gy)
+        cx = smoother.x.toFloat().coerceIn(0f, w - 1); cy = smoother.y.toFloat().coerceIn(0f, h - 1)
+
+        val click = if (s.clickWithMiddle) pinch.mid else pinch.idx
+        val vol = s.handVolume && (if (s.clickWithMiddle) pinch.idx else pinch.mid)
+        val pose = if (click || vol) HandPose.OPEN else hand.pose()
+        if (!machine.freezesCursor) history.add(t, cx, cy)
+        val anchor = history.at(t - 100, cx, cy)
+        for (e in machine.update(t, click, vol, pose, anchor, cx, cy, hand.palmY())) handle(e)
+
+        val shown = if (machine.freezesCursor) machine.anchor() else floatArrayOf(cx, cy)
+        val state = when {
+            paused -> CursorState.PAUSED
+            machine.phase == HandGestureMachine.Phase.DRAG -> CursorState.DRAGGING
+            machine.phase == HandGestureMachine.Phase.PRESS || machine.phase == HandGestureMachine.Phase.POSE -> CursorState.PRESSING
+            else -> CursorState.NORMAL
+        }
+        out.cursor(shown[0], shown[1], state, machine.pressProgress(t))
+        out.status(if (paused) Status.PAUSED else Status.ACTIVE)
+    }
+
+    private fun handle(e: HandEvent) {
+        if (e is HandEvent.PoseAction) {
+            val a = if (e.pose == HandPose.FIST) s.fistAction else s.victoryAction
+            val p = machine.anchor()
+            runAction(a, this, out, p[0], p[1]) {}
+            return
+        }
+        if (paused) return
+        when (e) {
+            is HandEvent.Tap -> { out.tap(e.x, e.y); out.feedback(false) }
+            is HandEvent.DragStart -> { out.dragStart(e.x, e.y); out.feedback(true) }
+            is HandEvent.DragMove -> out.dragMove(e.x, e.y)
+            is HandEvent.DragEnd -> { out.dragEnd(e.x, e.y); out.feedback(false) }
+            is HandEvent.Volume -> out.volume(e.dir)
+            is HandEvent.PoseAction -> Unit
+        }
+    }
+
+    private fun endAll() {
+        for (e in machine.lost(cx, cy)) if (e is HandEvent.DragEnd) out.dragEnd(e.x, e.y)
+    }
+}

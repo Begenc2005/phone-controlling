@@ -1,5 +1,6 @@
 package com.begenc.phonecontrol.control
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -22,8 +24,12 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import com.begenc.phonecontrol.R
+import com.begenc.phonecontrol.core.ScreenRotation
+import com.begenc.phonecontrol.data.Action
 import com.begenc.phonecontrol.data.AppSettings
-import com.begenc.phonecontrol.data.BlinkAction
+import com.begenc.phonecontrol.data.ControlMode
+import com.begenc.phonecontrol.data.LocaleHelper
+import com.begenc.phonecontrol.data.PointerSource
 import com.begenc.phonecontrol.data.ProfileStore
 import com.begenc.phonecontrol.data.SettingsStore
 import com.begenc.phonecontrol.ui.MainActivity
@@ -31,48 +37,75 @@ import com.begenc.phonecontrol.vision.VisionPipeline
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/** Hangi kurulum adımları eksik. */
+object Readiness {
+    class State(val camera: Boolean, val accessibility: Boolean, val face: Boolean, val eyes: Boolean, val gaze: Boolean, val hand: Boolean) {
+        fun ready(mode: ControlMode, source: PointerSource) = camera && accessibility && face &&
+            (if (mode == ControlMode.EYE) eyes && (gaze || source == PointerSource.HEAD) else hand)
+    }
+
+    fun check(ctx: Context) = State(
+        camera = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+        accessibility = ControlAccessibilityService.isEnabled(ctx),
+        face = ProfileStore.loadFace(ctx) != null,
+        eyes = ProfileStore.loadEye(ctx) != null,
+        gaze = ProfileStore.loadGaze(ctx) != null,
+        hand = ProfileStore.loadHand(ctx) != null,
+    )
+}
+
 /**
- * Arka planda çalışan ön plan servisi: ön kamerayı açık tutar, kareleri işler ve
- * [ControlAccessibilityService] üzerinden imleci / tıklamaları yönetir.
+ * Arka planda çalışan ön plan servisi: ön kamerayı açık tutar, seçili moda (göz VEYA el) göre
+ * kareleri işler ve [ControlAccessibilityService] ile imleci yönetir. Aynı anda yalnızca bir mod çalışır.
  */
 class TrackingService : LifecycleService(), Actuator {
 
     companion object {
         const val ACTION_START = "start"
         const val ACTION_STOP = "stop"
-        const val ACTION_TOGGLE_PAUSE = "toggle_pause"
+        const val ACTION_TOGGLE_PAUSE = "pause"
+        const val ACTION_SWITCH_MODE = "switch"
         private const val CHANNEL = "tracking"
         private const val NOTIF_ID = 7
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running
-        private val _status = MutableStateFlow("")
-        val status: StateFlow<String> = _status
+        private val _status = MutableStateFlow(Status.STARTING)
+        val status: StateFlow<Status> = _status
 
         fun start(ctx: Context) = ContextCompat.startForegroundService(ctx, Intent(ctx, TrackingService::class.java).setAction(ACTION_START))
-        fun stop(ctx: Context) { ctx.startService(Intent(ctx, TrackingService::class.java).setAction(ACTION_STOP)) }
+        fun stop(ctx: Context) { if (_running.value) ctx.startService(Intent(ctx, TrackingService::class.java).setAction(ACTION_STOP)) }
     }
 
     private val main = Handler(Looper.getMainLooper())
     private var pipeline: VisionPipeline? = null
-    private var controller: TrackingController? = null
+    @Volatile private var controller: ModeController? = null
+    private var mode = ControlMode.EYE
+    private var profileVersion = 0
     private lateinit var audio: AudioManager
     private var vibrator: Vibrator? = null
     @Volatile private var settings = AppSettings()
-    @Volatile private var screen = intArrayOf(1080, 2400)
+    @Volatile private var natural = intArrayOf(1080, 2400)
+    @Volatile private var rotation = 0
+    private var pxPerMm = 16f
 
-    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(LocaleHelper.wrap(newBase))
+
+    private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         val s = SettingsStore.load(this)
+        val modeChanged = s.mode != mode || s.pointerSource != settings.pointerSource
         settings = s
-        controller?.applySettings(s)
-        pipeline?.handsEnabled = s.volumeGesture
+        if (modeChanged) rebuild() else controller?.applySettings(s)
+        updateNotification()
     }
+
+    private val profileListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> main.post { rebuild() } }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             when (i?.action) {
                 Intent.ACTION_SCREEN_OFF -> { pipeline?.paused = true; pipeline?.stopCamera(); hideCursor() }
-                Intent.ACTION_SCREEN_ON -> { pipeline?.paused = false; pipeline?.start() }
+                Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> { if (pipeline?.paused == true) { pipeline?.paused = false; pipeline?.start() } }
             }
         }
     }
@@ -80,11 +113,11 @@ class TrackingService : LifecycleService(), Actuator {
     override fun onCreate() {
         super.onCreate()
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
-        vibrator = if (Build.VERSION.SDK_INT >= 31) {
-            (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-        } else {
-            @Suppress("DEPRECATION") getSystemService(VIBRATOR_SERVICE) as Vibrator
-        }
+        vibrator = if (Build.VERSION.SDK_INT >= 31) (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as Vibrator)
+        val dm = resources.displayMetrics
+        val dpi = (dm.xdpi + dm.ydpi) / 2f
+        pxPerMm = (if (dpi > dm.densityDpi * 0.6f && dpi < dm.densityDpi * 1.6f) dpi else dm.densityDpi.toFloat()) / 25.4f
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -93,121 +126,171 @@ class TrackingService : LifecycleService(), Actuator {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_TOGGLE_PAUSE -> {
                 controller?.let { it.paused = !it.paused; if (it.paused) hideCursor() }
-                updateNotification()
+                updateNotification(); return START_NOT_STICKY
+            }
+            ACTION_SWITCH_MODE -> {
+                SettingsStore.update(this) { it.copy(mode = if (it.mode == ControlMode.EYE) ControlMode.HAND else ControlMode.EYE) }
                 return START_NOT_STICKY
             }
         }
         if (pipeline != null) return START_NOT_STICKY
 
         createChannel()
-        ServiceCompat.startForeground(
-            this, NOTIF_ID, buildNotification("Başlatılıyor…"),
-            if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0,
-        )
+        try {
+            ServiceCompat.startForeground(
+                this, NOTIF_ID, buildNotification(),
+                if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0,
+            )
+        } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
 
-        val eye = ProfileStore.loadEye(this)
-        val gaze = ProfileStore.loadGaze(this)
-        if (eye == null || gaze == null) {
-            _status.value = "Önce kurulumu tamamla"
-            stopSelf(); return START_NOT_STICKY
-        }
         settings = SettingsStore.load(this)
-        SettingsStore.prefs(this).registerOnSharedPreferenceChangeListener(prefListener)
-        controller = TrackingController(eye, gaze, ProfileStore.loadFace(this), settings, this)
-        pipeline = VisionPipeline(this, this, withHands = true) { r -> controller?.onFrame(r) }.also {
-            it.handsEnabled = settings.volumeGesture
-            it.start()
-        }
-
+        SettingsStore.prefs(this).registerOnSharedPreferenceChangeListener(settingsListener)
+        ProfileStore.prefs(this).registerOnSharedPreferenceChangeListener(profileListener)
+        pipeline = VisionPipeline(this, this) { r -> controller?.onFrame(r) }
+        rebuild()
+        pipeline?.start()
         ContextCompat.registerReceiver(
             this, screenReceiver,
-            IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) },
+            IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         _running.value = true
         return START_NOT_STICKY
     }
 
+    /** Seçili moda göre kontrolcüyü kurar (modlar asla birlikte çalışmaz). */
+    private fun rebuild() {
+        val p = pipeline ?: return
+        val s = settings
+        mode = s.mode
+        hideCursor()
+        main.post { ControlAccessibilityService.instance?.endDragHere() }
+        val face = ProfileStore.loadFace(this)
+        val c: ModeController? = when (s.mode) {
+            ControlMode.EYE -> ProfileStore.loadEye(this)?.let { eye ->
+                val gaze = ProfileStore.loadGaze(this)
+                if (gaze == null && s.pointerSource == PointerSource.GAZE) null else EyeController(eye, gaze, face, s, this)
+            }
+            ControlMode.HAND -> ProfileStore.loadHand(this)?.let { HandController(it, face, s, this) }
+        }
+        p.faceRun = if (s.mode == ControlMode.EYE) VisionPipeline.FaceRun.EVERY_FRAME else VisionPipeline.FaceRun.ON_REQUEST
+        p.handsEnabled = s.mode == ControlMode.HAND
+        controller = c
+        _status.value = if (c == null) Status.NEEDS_SETUP else Status.STARTING
+        updateNotification()
+    }
+
     override fun onDestroy() {
         _running.value = false
-        SettingsStore.prefs(this).unregisterOnSharedPreferenceChangeListener(prefListener)
+        SettingsStore.prefs(this).unregisterOnSharedPreferenceChangeListener(settingsListener)
+        ProfileStore.prefs(this).unregisterOnSharedPreferenceChangeListener(profileListener)
         runCatching { unregisterReceiver(screenReceiver) }
-        pipeline?.close(); pipeline = null
         controller = null
-        main.post { ControlAccessibilityService.instance?.hideCursor() }
+        pipeline?.close(); pipeline = null
+        main.post { ControlAccessibilityService.instance?.stopOverlay() }
         super.onDestroy()
     }
 
     // ---------------- Bildirim ----------------
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val ch = NotificationChannel(CHANNEL, "Göz takibi", NotificationManager.IMPORTANCE_LOW)
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
-        }
+        val ch = NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW)
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
     }
 
-    private fun buildNotification(text: String): Notification {
-        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
-        val pause = PendingIntent.getService(this, 1, Intent(this, TrackingService::class.java).setAction(ACTION_TOGGLE_PAUSE), flags)
-        val stop = PendingIntent.getService(this, 2, Intent(this, TrackingService::class.java).setAction(ACTION_STOP), flags)
+    private fun statusText(s: Status): String = getString(
+        when (s) {
+            Status.STARTING -> R.string.status_starting
+            Status.ACTIVE -> if (mode == ControlMode.EYE) R.string.status_active_eye else R.string.status_active_hand
+            Status.PAUSED -> R.string.status_paused
+            Status.NO_FACE -> R.string.status_no_face
+            Status.NO_HAND -> R.string.status_no_hand
+            Status.WRONG_FACE -> R.string.status_wrong_face
+            Status.NEEDS_SETUP -> R.string.status_needs_setup
+        },
+    )
+
+    private fun buildNotification(): Notification {
+        val fl = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        fun svc(a: String, code: Int) = PendingIntent.getService(this, code, Intent(this, TrackingService::class.java).setAction(a), fl)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), fl)
         val paused = controller?.paused == true
+        val a11y = ControlAccessibilityService.instance != null
+        val text = if (!a11y) getString(R.string.status_a11y_off) else statusText(_status.value)
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle(getString(R.string.app_name))
+            .setSmallIcon(if (mode == ControlMode.EYE) R.drawable.ic_stat_eye else R.drawable.ic_stat_hand)
+            .setContentTitle(getString(if (mode == ControlMode.EYE) R.string.mode_eye else R.string.mode_hand))
             .setContentText(text)
             .setOngoing(true)
+            .setSilent(true)
             .setContentIntent(open)
-            .addAction(0, if (paused) "Devam" else "Duraklat", pause)
-            .addAction(0, "Durdur", stop)
+            .setColor(0xFF6E7BFF.toInt())
+            .addAction(0, getString(if (paused) R.string.resume else R.string.pause), svc(ACTION_TOGGLE_PAUSE, 1))
+            .addAction(0, getString(if (mode == ControlMode.EYE) R.string.switch_to_hand else R.string.switch_to_eye), svc(ACTION_SWITCH_MODE, 3))
+            .addAction(0, getString(R.string.stop), svc(ACTION_STOP, 2))
             .build()
     }
 
     private fun updateNotification() {
-        val n = buildNotification(_status.value.ifEmpty { "Aktif" })
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, n)
+        if (!_running.value && pipeline == null) return
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
     }
 
-    // ---------------- Actuator (kamera iş parçacığından çağrılır) ----------------
+    // ---------------- Actuator (görüntü iş parçacığından) ----------------
 
-    private inline fun ui(crossinline f: ControlAccessibilityService.() -> Unit) {
-        main.post { ControlAccessibilityService.instance?.f() }
-    }
+    private inline fun ui(crossinline f: ControlAccessibilityService.() -> Unit) { main.post { ControlAccessibilityService.instance?.f() } }
+
+    private fun toDisplay(x: Float, y: Float): FloatArray = ScreenRotation.toDisplay(x, y, natural[0], natural[1], rotation)
 
     override fun screenSize(): IntArray {
-        ControlAccessibilityService.instance?.let { val p = it.screenSize(); screen = intArrayOf(p.x, p.y) }
-        return screen
+        ControlAccessibilityService.instance?.let { s ->
+            val p = s.naturalSize(); natural = intArrayOf(p.x, p.y); rotation = s.rotation()
+        }
+        return natural
     }
 
-    override fun cursor(x: Float, y: Float, state: CursorState, progress: Float) = ui { showCursor(x, y, state, progress) }
-    override fun hideCursor() = ui { hideCursor() }
-    override fun tap(x: Float, y: Float) = ui { tap(x, y) }
-    override fun dragStart(x: Float, y: Float) = ui { dragStart(x, y) }
-    override fun dragMove(x: Float, y: Float) = ui { dragMove(x, y) }
-    override fun dragEnd(x: Float, y: Float) = ui { dragEnd(x, y) }
-    override fun action(a: BlinkAction, x: Float, y: Float) = ui { perform(a, x, y) }
-    override fun requestEmbedding() { pipeline?.requestEmbedding() }
+    override fun pxPerMm() = pxPerMm
 
-    override fun volume(direction: Int) {
-        main.post {
-            audio.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                if (direction > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
-                AudioManager.FLAG_SHOW_UI,
-            )
+    private fun tau(): Float = if (mode == ControlMode.EYE) 40f + 50f * settings.eyeSmooth else 22f + 40f * settings.handSmooth
+    private fun magnetPx() = 5.5f * pxPerMm
+
+    override fun cursor(x: Float, y: Float, state: CursorState, progress: Float) {
+        val d = toDisplay(x, y); val tau = tau(); val mag = settings.magnet; val r = magnetPx()
+        ui { showCursor(d[0], d[1], state, progress, tau, mag, r) }
+    }
+
+    override fun hideCursor() { ui { hideCursor() } }
+    override fun tap(x: Float, y: Float) { val d = toDisplay(x, y); val m = settings.magnet; val r = magnetPx(); ui { tap(d[0], d[1], m, r) }; click() }
+    override fun dragStart(x: Float, y: Float) { val d = toDisplay(x, y); ui { dragStart(d[0], d[1]) } }
+    override fun dragMove(x: Float, y: Float) { val d = toDisplay(x, y); ui { dragMove(d[0], d[1]) } }
+    override fun dragEnd(x: Float, y: Float) { val d = toDisplay(x, y); ui { dragEnd(d[0], d[1]) } }
+
+    override fun action(a: Action, x: Float, y: Float) {
+        when (a) {
+            Action.VOLUME_UP -> volume(+1)
+            Action.VOLUME_DOWN -> volume(-1)
+            else -> { val d = toDisplay(x, y); ui { perform(a, d[0], d[1]) } }
         }
     }
 
-    override fun haptic(strong: Boolean) {
-        if (!settings.haptics) return
-        val v = vibrator ?: return
-        v.vibrate(VibrationEffect.createOneShot(if (strong) 45 else 18, VibrationEffect.DEFAULT_AMPLITUDE))
+    override fun requestEmbedding() { pipeline?.requestEmbedding() }
+
+    override fun volume(direction: Int) {
+        main.post { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (direction > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI) }
     }
 
-    override fun status(text: String) {
-        val a11y = if (ControlAccessibilityService.instance == null) " · Erişilebilirlik servisi kapalı!" else ""
-        _status.value = text + a11y
-        main.post { updateNotification() }
+    private fun click() { if (settings.sounds) main.post { audio.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.6f) } }
+
+    override fun feedback(strong: Boolean) {
+        if (!settings.haptics) return
+        val v = vibrator ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 29) v.vibrate(VibrationEffect.createPredefined(if (strong) VibrationEffect.EFFECT_HEAVY_CLICK else VibrationEffect.EFFECT_TICK))
+            else v.vibrate(VibrationEffect.createOneShot(if (strong) 40 else 15, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    override fun status(s: Status) {
+        if (_status.value != s) { _status.value = s; main.post { updateNotification() } }
     }
 }

@@ -1,23 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- göz -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M26,50 C36,34 72,34 82,50 C72,66 36,66 26,50 Z" />
-    <path
-        android:fillColor="#2F80ED"
-        android:pathData="M54,50 m-11,0 a11,11 0 1,0 22,0 a11,11 0 1,0 -22,0" />
-    <path
-        android:fillColor="#0E1A2B"
-        android:pathData="M54,50 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
-    <!-- ok imleci -->
-    <path
-        android:fillColor="#FFC83D"
-        android:strokeColor="#0E1A2B"
-        android:strokeWidth="1.5"
-        android:pathData="M60,58 L60,80 L65.5,75 L69.5,83 L73,81.5 L69,73.5 L76,73.5 Z" />
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- göz konturu -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4.2" android:strokeLineJoin="round"
+        android:pathData="M28,52 C36,38.5 72,38.5 80,52 C72,65.5 36,65.5 28,52 Z" />
+    <!-- iris -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M54,52 m-9.5,0 a9.5,9.5 0 1,0 19,0 a9.5,9.5 0 1,0 -19,0" />
+    <path android:fillColor="#FF2E3A9E" android:pathData="M54,52 m-4.2,0 a4.2,4.2 0 1,0 8.4,0 a4.2,4.2 0 1,0 -8.4,0" />
+    <!-- imleç -->
+    <path android:fillColor="#FFFFC45C" android:strokeColor="#FF101425" android:strokeWidth="1.8" android:strokeLineJoin="round"
+        android:pathData="M61,58 L61,78.5 L66.2,73.9 L69.9,81.9 L73.6,80.2 L70,72.4 L76.6,72.4 Z" />
 </vector>

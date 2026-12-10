@@ -3,30 +3,35 @@ package com.begenc.phonecontrol.ui
 import android.app.Activity
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,70 +40,49 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.begenc.phonecontrol.core.BlinkState
-import com.begenc.phonecontrol.core.CursorMapper
+import com.begenc.phonecontrol.R
 import com.begenc.phonecontrol.core.EyeCalibration
 import com.begenc.phonecontrol.core.EyeGestureMachine
 import com.begenc.phonecontrol.core.EyeProfile
+import com.begenc.phonecontrol.core.EyeState
 import com.begenc.phonecontrol.core.FaceObs
 import com.begenc.phonecontrol.core.FaceVerifier
-import com.begenc.phonecontrol.core.GazeModel
 import com.begenc.phonecontrol.core.GestureConfig
 import com.begenc.phonecontrol.core.GestureEvent
 import com.begenc.phonecontrol.data.ProfileStore
 import com.begenc.phonecontrol.data.SettingsStore
+import com.begenc.phonecontrol.ui.theme.Ic
+import com.begenc.phonecontrol.ui.theme.LocalExtra
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
-import kotlin.math.hypot
 
-private val Muted = Color(0xFFAFC2DA)
-
-private fun isFrontal(f: FaceObs): Boolean {
-    val g = f.gazeFeatures(true)
-    return abs(g[2]) < 0.22 && f.interocular() > f.imgW * 0.12f
-}
+// ---------------- Ortak parçalar ----------------
 
 @Composable
-private fun CameraPreview(act: MainActivity, modifier: Modifier) {
-    AndroidView(
-        factory = { ctx ->
-            PreviewView(ctx).apply {
-                scaleType = PreviewView.ScaleType.FILL_CENTER
-                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                act.startCamera(this)
-            }
-        },
-        modifier = modifier,
-    )
-}
-
-@Composable
-private fun SetupLifecycle(act: MainActivity) {
+fun SetupLifecycle(act: MainActivity) {
     DisposableEffect(Unit) {
-        act.keepScreenOn(true)
-        onDispose { act.stopCamera(); act.keepScreenOn(false) }
+        act.acquireCamera()
+        onDispose { act.releaseCamera() }
     }
 }
 
 @Composable
-private fun HideSystemBars() {
+fun HideSystemBars() {
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -109,50 +93,96 @@ private fun HideSystemBars() {
     }
 }
 
+/** Yuvarlatılmış kamera önizlemesi + üstüne çizim. */
+@Composable
+fun CameraBox(act: MainActivity, modifier: Modifier, face: Boolean = true, hands: Boolean = false, overlay: @Composable BoxScope.() -> Unit = {}) {
+    Box(modifier.clip(RoundedCornerShape(28.dp)).background(Color.Black)) {
+        AndroidView(
+            factory = { ctx ->
+                PreviewView(ctx).apply {
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    act.startCamera(this, face, hands)
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        overlay()
+    }
+}
+
+@Composable
+fun FaceOval(progress: Float, ok: Boolean) {
+    val p by animateFloatAsState(progress, tween(250), label = "p")
+    val ex = LocalExtra.current
+    val primary = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width * 0.62f; val h = w * 1.3f
+        val tl = Offset((size.width - w) / 2, (size.height - h) / 2 - size.height * 0.03f)
+        drawOval(Color.Black.copy(alpha = 0.0f), tl, Size(w, h))
+        drawOval(
+            if (ok) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.45f), tl, Size(w, h),
+            style = Stroke(3.dp.toPx(), pathEffect = if (ok) null else PathEffect.dashPathEffect(floatArrayOf(18f, 14f))),
+        )
+        if (p > 0f) drawArc(if (p >= 1f) ex.success else primary, -90f, 360f * p, false, tl, Size(w, h), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+fun WizardBody(title: String, body: String, tone: Color? = null) {
+    Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(), color = tone ?: MaterialTheme.colorScheme.onSurface)
+    Spacer(Modifier.height(6.dp))
+    Text(body, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
+}
+
+private fun faceQuality(f: FaceObs?): Int = when {
+    f == null -> R.string.q_no_face
+    f.interocular() < f.imgW * 0.085f -> R.string.q_too_far
+    abs(f.yawProxy()) > 0.35f -> R.string.q_look_straight
+    else -> 0
+}
+
 // =====================================================================================
-// 1) Yüz kaydı
+// Yüz kaydı
 // =====================================================================================
 
 private enum class EnrollPhase { READY, COLLECTING, VERIFY }
 
 @Composable
-fun EnrollScreen(act: MainActivity, onDone: () -> Unit, onCancel: () -> Unit) {
+fun FaceEnrollScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit, onCancel: () -> Unit) {
     SetupLifecycle(act)
     var phase by remember { mutableStateOf(EnrollPhase.READY) }
-    var faceVisible by remember { mutableStateOf(false) }
-    var frontal by remember { mutableStateOf(false) }
-    var collected by remember { mutableIntStateOf(0) }
+    var quality by remember { mutableIntStateOf(R.string.q_no_face) }
+    var progress by remember { mutableFloatStateOf(0f) }
     var similarity by remember { mutableStateOf<Float?>(null) }
+    var threshold by remember { mutableFloatStateOf(SettingsStore.load(act).faceThreshold) }
     var error by remember { mutableStateOf<String?>(null) }
-    val target = 12
+    val target = 16
 
-    LaunchedEffect(Unit) {
-        act.frames.collect { r ->
-            faceVisible = r.face != null
-            frontal = r.face?.let(::isFrontal) == true
-        }
-    }
+    LaunchedEffect(Unit) { act.frames.collect { r -> quality = faceQuality(r.face) } }
     LaunchedEffect(phase) {
         when (phase) {
             EnrollPhase.COLLECTING -> {
-                error = null; collected = 0
+                error = null; progress = 0f
                 val list = mutableListOf<FloatArray>()
                 var lastReq = 0L
-                withTimeoutOrNull(25_000) {
+                withTimeoutOrNull(30_000) {
                     act.frames.first { r ->
-                        val e = r.embedding
-                        val f = r.face
-                        if (e != null && f != null && isFrontal(f)) { list += e; collected = list.size }
-                        if (r.tMs - lastReq > 250) { lastReq = r.tMs; act.requestEmbedding() }
+                        val e = r.embedding; val f = r.face
+                        if (e != null && f != null && faceQuality(f) == 0) { list += e; progress = list.size / target.toFloat() }
+                        if (r.tMs - lastReq > 220) { lastReq = r.tMs; act.requestEmbedding() }
                         list.size >= target
                     }
                 }
-                if (list.size >= 8) {
+                if (list.size >= 10) {
                     ProfileStore.saveFace(act, list)
-                    act.beep()
+                    val thr = FaceVerifier.suggestThreshold(list)
+                    threshold = thr
+                    SettingsStore.update(act) { it.copy(faceThreshold = thr) }
+                    act.beep(); progress = 1f
                     phase = EnrollPhase.VERIFY
                 } else {
-                    error = act.cameraError ?: "Yeterli yüz örneği alınamadı. Yüzünü iyi aydınlatılmış şekilde, telefona düz bakarak tut ve tekrar dene."
+                    error = act.cameraError ?: act.getString(R.string.enroll_failed)
                     phase = EnrollPhase.READY
                 }
             }
@@ -160,8 +190,8 @@ fun EnrollScreen(act: MainActivity, onDone: () -> Unit, onCancel: () -> Unit) {
                 val v = FaceVerifier(ProfileStore.loadFace(act) ?: return@LaunchedEffect, 0f)
                 var lastReq = 0L
                 act.frames.collect { r ->
-                    r.embedding?.let { similarity = v.similarity(it) }
                     if (r.face == null) similarity = null
+                    r.embedding?.let { similarity = v.similarity(it) }
                     if (r.tMs - lastReq > 300) { lastReq = r.tMs; act.requestEmbedding() }
                 }
             }
@@ -169,47 +199,50 @@ fun EnrollScreen(act: MainActivity, onDone: () -> Unit, onCancel: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        CameraPreview(act, Modifier.fillMaxSize())
-        Column(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp)) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("1/3 · Yüz kaydı", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    when (phase) {
-                        EnrollPhase.READY -> {
-                            Text("Telefonu normal kullandığın mesafede tut, yüzün tamamen görünsün ve ışık yüzüne gelsin. Kayıt sırasında başını çok hafif sağa-sola oynatabilirsin.")
-                            Text(
-                                when { !faceVisible -> "⚠️ Yüz görünmüyor"; !frontal -> "↔️ Telefona düz bak / biraz yaklaş"; else -> "✅ Yüz algılandı" },
-                                color = Muted,
-                            )
-                        }
-                        EnrollPhase.COLLECTING -> {
-                            Text("Kaydediliyor… telefona bak.")
-                            LinearProgressIndicator(progress = { collected / target.toFloat() }, modifier = Modifier.fillMaxWidth())
-                        }
-                        EnrollPhase.VERIFY -> {
-                            Text("Yüzün kaydedildi. Doğrulama testi:")
-                            val s = similarity
-                            Text(
-                                if (s == null) "Yüz bekleniyor…"
-                                else "Benzerlik: %.2f  %s".format(s, if (s >= SettingsStore.load(act).faceThreshold) "✅ sen" else "❌ tanınmadı"),
-                                fontSize = 18.sp,
-                            )
-                            Text("Başka biri kameraya baktığında değer eşiğin altında kalmalı.", color = Muted, fontSize = 13.sp)
-                        }
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        WizardHeader(step, total, stringResource(R.string.face_title), onCancel)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(8.dp))
+            CameraBox(act, Modifier.fillMaxWidth(0.82f).aspectRatio(3f / 4f)) {
+                FaceOval(progress, quality == 0)
+                if (quality != 0 && phase != EnrollPhase.VERIFY) {
+                    Text(
+                        stringResource(quality), color = Color.White, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(14.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            when (phase) {
+                EnrollPhase.READY -> WizardBody(stringResource(R.string.face_ready_title), stringResource(R.string.face_ready_body))
+                EnrollPhase.COLLECTING -> WizardBody(stringResource(R.string.face_collect_title), stringResource(R.string.face_collect_body))
+                EnrollPhase.VERIFY -> {
+                    WizardBody(stringResource(R.string.face_done_title), stringResource(R.string.face_done_body))
+                    Spacer(Modifier.height(16.dp))
+                    val s = similarity
+                    AppCard {
+                        LiveMeter(
+                            stringResource(R.string.face_similarity), s ?: 0f, threshold, active = (s ?: 0f) >= threshold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            stringResource(if (s == null) R.string.q_no_face else if (s >= threshold) R.string.face_match else R.string.face_no_match),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (s != null && s >= threshold) LocalExtra.current.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    error?.let { Text(it, color = Color(0xFFFF8A80)) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onCancel) { Text("İptal") }
-                        when (phase) {
-                            EnrollPhase.READY -> Button(onClick = { phase = EnrollPhase.COLLECTING }, enabled = faceVisible) { Text("Kaydı başlat") }
-                            EnrollPhase.COLLECTING -> Unit
-                            EnrollPhase.VERIFY -> {
-                                OutlinedButton(onClick = { phase = EnrollPhase.COLLECTING }) { Text("Tekrar") }
-                                Button(onClick = onDone) { Text("Devam") }
-                            }
-                        }
-                    }
+                }
+            }
+            error?.let { Spacer(Modifier.height(10.dp)); Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+            Spacer(Modifier.height(16.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (phase) {
+                EnrollPhase.READY -> PrimaryButton(stringResource(R.string.start), { phase = EnrollPhase.COLLECTING }, Modifier.fillMaxWidth(), Ic.Face, enabled = quality == 0)
+                EnrollPhase.COLLECTING -> PrimaryButton(stringResource(R.string.collecting), {}, Modifier.fillMaxWidth(), enabled = false)
+                EnrollPhase.VERIFY -> {
+                    SecondaryButton(stringResource(R.string.again), { phase = EnrollPhase.COLLECTING }, Modifier.weight(1f), Ic.Refresh)
+                    PrimaryButton(stringResource(R.string.next), onDone, Modifier.weight(1f))
                 }
             }
         }
@@ -217,261 +250,210 @@ fun EnrollScreen(act: MainActivity, onDone: () -> Unit, onCancel: () -> Unit) {
 }
 
 // =====================================================================================
-// 2) Göz kalibrasyonu: açık / sadece sol kapalı / iki göz kapalı
+// Göz kırpma kalibrasyonu
 // =====================================================================================
+
+private enum class EyePhase { INTRO, OPEN, WINK, RELEASE, BOTH, PRACTICE }
 
 @Composable
-fun EyeCalibScreen(act: MainActivity, onDone: (EyeProfile) -> Unit, onCancel: () -> Unit) {
+fun EyeSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit, onCancel: () -> Unit) {
     SetupLifecycle(act)
-    var running by remember { mutableStateOf(false) }
-    var instruction by remember { mutableStateOf("") }
-    var stepNo by remember { mutableIntStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var faceVisible by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) { act.frames.collect { faceVisible = it.face != null } }
-    LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
-        error = null
-        suspend fun phase(no: Int, text: String, settleMs: Long, collectMs: Long, endBeeps: Int): List<FaceObs> {
-            stepNo = no; instruction = text
-            act.beep(1)
-            delay(settleMs)
-            val list = mutableListOf<FaceObs>()
-            withTimeoutOrNull(collectMs) { act.frames.collect { r -> r.face?.let { list += it } } }
-            act.beep(endBeeps)
-            return list
-        }
-        delay(600)
-        val open = phase(1, "İki gözün AÇIK, ekrana bak", 900, 1500, 1)
-        val left = phase(2, "Sadece SOL gözünü kapat\n(kendi solun — sağ gözün açık kalsın)", 1300, 1700, 1)
-        stepNo = 0; instruction = "Gözlerini aç…"; delay(1000)
-        val both = phase(3, "İKİ gözünü birden kapat\nçift bip sesini duyunca aç", 1300, 1700, 2)
-        delay(500)
-        val res = EyeCalibration.compute(EyeCalibration.mean(open), EyeCalibration.mean(left), EyeCalibration.mean(both))
-        running = false
-        val p = res.profile
-        if (p != null) onDone(p) else error = res.error
-    }
-
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("2/3 · Göz kalibrasyonu", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Box(Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black)) {
-            CameraPreview(act, Modifier.fillMaxSize())
-            if (!faceVisible) Text("Yüz görünmüyor", Modifier.align(Alignment.Center), color = Color(0xFFFF8A80))
-        }
-        if (!running) {
-            Text("Göz kırpmalarını sana göre ayarlamak için 3 kısa adım var. Sesli uyarıları takip et (sesi açık tut).")
-            Text("• Gözler açık  • Sadece sol göz kapalı  • İki göz kapalı", color = Muted)
-            error?.let { Text(it, color = Color(0xFFFF8A80)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onCancel) { Text("İptal") }
-                Button(onClick = { running = true }, enabled = faceVisible) { Text(if (error == null) "Başla" else "Tekrar dene") }
-            }
-        } else {
-            if (stepNo > 0) Text("Adım $stepNo / 3", color = Muted)
-            Text(instruction, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, lineHeight = 34.sp)
-        }
-    }
-}
-
-// =====================================================================================
-// 3) Bakış kalibrasyonu: 9 nokta
-// =====================================================================================
-
-private val CALIB_POINTS = listOf(
-    Offset(0.5f, 0.5f),
-    Offset(0.07f, 0.06f), Offset(0.5f, 0.06f), Offset(0.93f, 0.06f),
-    Offset(0.93f, 0.5f), Offset(0.93f, 0.94f), Offset(0.5f, 0.94f),
-    Offset(0.07f, 0.94f), Offset(0.07f, 0.5f),
-    Offset(0.3f, 0.28f), Offset(0.7f, 0.72f),
-)
-
-@Composable
-fun GazeCalibScreen(act: MainActivity, eye: EyeProfile, onDone: (GazeModel) -> Unit, onCancel: () -> Unit) {
-    SetupLifecycle(act)
-    HideSystemBars()
-    val view = LocalView.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    var target by remember { mutableStateOf(CALIB_POINTS[0]) }
-    var collecting by remember { mutableStateOf(false) }
-    var intro by remember { mutableStateOf(true) }
-    var progress by remember { mutableIntStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var phase by remember { mutableStateOf(EyePhase.INTRO) }
+    var mpL by remember { mutableFloatStateOf(0f) }
+    var mpR by remember { mutableFloatStateOf(0f) }
+    var leftIsMpLeft by remember { mutableStateOf(true) }
+    var faceOk by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<Int?>(null) }
+    var profile by remember { mutableStateOf<EyeProfile?>(null) }
+    var taps by remember { mutableIntStateOf(0) }
+    var phaseProgress by remember { mutableFloatStateOf(0f) }
     var attempt by remember { mutableIntStateOf(0) }
 
-    DisposableEffect(Unit) { act.startCamera(null); onDispose { } }
-
-    LaunchedEffect(size, attempt) {
-        if (size == IntSize.Zero) return@LaunchedEffect
-        error = null; intro = true; progress = 0
-        target = CALIB_POINTS[0]
-        delay(3000)
-        intro = false
-        val blink = BlinkState(eye)
-        val feats = ArrayList<DoubleArray>()
-        val targets = ArrayList<DoubleArray>()
-        for ((i, p) in CALIB_POINTS.withIndex()) {
-            target = p; collecting = false
-            delay(if (i == 0) 600 else 1100)
-            collecting = true
-            val per = ArrayList<DoubleArray>()
-            withTimeoutOrNull(1000) {
-                act.frames.collect { r ->
-                    val f = r.face ?: return@collect
-                    blink.update(f)
-                    if (!blink.leftClosed && !blink.rightClosed && !blink.rightClosing) per += f.gazeFeatures(eye.rightEyeIsMeshRight)
-                }
-            }
-            collecting = false
-            if (per.size < 4) {
-                error = "Gözlerin bu noktada algılanamadı. Yüzün kamerada tam görünsün, ışığı artır ve gözlerini açık tut."
-                return@LaunchedEffect
-            }
-            val sx = origin.x + p.x * size.width
-            val sy = origin.y + p.y * size.height
-            GazeModel.trimOutliers(per).forEach { feats += it; targets += doubleArrayOf(sx.toDouble(), sy.toDouble()) }
-            progress = i + 1
+    LaunchedEffect(Unit) {
+        act.frames.collect { r ->
+            faceOk = r.face != null
+            r.face?.let { mpL = it.blinkMpLeft; mpR = it.blinkMpRight }
         }
-        act.beep(2)
-        val scr = act.realScreenSize()
-        onDone(GazeModel.fit(feats, targets, scr.x, scr.y))
     }
 
-    Box(
-        Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { c ->
-            size = c.size
-            val loc = IntArray(2); view.rootView.getLocationOnScreen(loc)
-            val p = c.positionInWindow()
-            origin = Offset(loc[0] + p.x, loc[1] + p.y)
-        },
-    ) {
-        val anim by animateOffsetAsState(target, tween(650), label = "dot")
-        val radius by animateFloatAsState(if (collecting) 9f else 22f, tween(if (collecting) 900 else 300), label = "r")
-        Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(anim.x * this.size.width, anim.y * this.size.height)
-            drawCircle(Color(0xFFFF4D4D), radius = radius.dp.toPx(), center = c)
-            drawCircle(Color.White, radius = 3.dp.toPx(), center = c)
+    LaunchedEffect(phase, attempt) {
+        suspend fun collect(ms: Long, ok: (FaceObs) -> Boolean = { true }): List<FaceObs> {
+            val list = mutableListOf<FaceObs>()
+            val start = System.currentTimeMillis()
+            withTimeoutOrNull(ms) {
+                act.frames.collect { r ->
+                    r.face?.let { if (ok(it)) list += it }
+                    phaseProgress = ((System.currentTimeMillis() - start) / ms.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+            return list
         }
-        if (intro || error != null) {
-            Column(
-                Modifier.align(Alignment.Center).padding(top = 160.dp).padding(horizontal = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("3/3 · Bakış kalibrasyonu", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
-                if (error == null) {
-                    Text(
-                        "Kırmızı noktaya bak ve gözlerinle takip et. Nokta küçülürken bakışını ayırma. Başını doğal şekilde hafif oynatabilirsin.",
-                        textAlign = TextAlign.Center, color = Muted,
-                    )
-                } else {
-                    Text(error!!, textAlign = TextAlign.Center, color = Color(0xFFFF8A80))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onCancel) { Text("İptal") }
-                        Button(onClick = { attempt++ }) { Text("Tekrar dene") }
+        /** Koşul [holdMs] boyunca sürekli sağlanana kadar bekle; sağlanan kareleri döndür. */
+        suspend fun waitHold(holdMs: Long, timeoutMs: Long, cond: (FaceObs) -> Boolean): List<FaceObs>? {
+            val got = mutableListOf<FaceObs>()
+            var since = -1L
+            return withTimeoutOrNull(timeoutMs) {
+                act.frames.first { r ->
+                    val f = r.face
+                    if (f != null && cond(f)) {
+                        if (since < 0) since = r.tMs
+                        got += f
+                        phaseProgress = ((r.tMs - since) / holdMs.toFloat()).coerceIn(0f, 1f)
+                    } else { since = -1; got.clear(); phaseProgress = 0f }
+                    since >= 0 && r.tMs - since >= holdMs
+                }
+                got.toList()
+            }
+        }
+        when (phase) {
+            EyePhase.INTRO, EyePhase.PRACTICE -> Unit
+            EyePhase.OPEN -> {
+                error = null
+                delay(700)
+                act.beep()
+                val open = collect(1400)
+                val o = EyeCalibration.mean(open) ?: run { error = R.string.eye_err_no_face; phase = EyePhase.INTRO; return@LaunchedEffect }
+                // Sonraki adım için açık düzey
+                OpenRef.v = o
+                phase = EyePhase.WINK
+            }
+            EyePhase.WINK -> {
+                val o = OpenRef.v!!
+                act.beep()
+                val frames = waitHold(900, 12_000) { f ->
+                    val dl = f.blinkMpLeft - o.mpLeft; val dr = f.blinkMpRight - o.mpRight
+                    (dl > 0.25f && dr < dl * 0.6f) || (dr > 0.25f && dl < dr * 0.6f)
+                }
+                if (frames == null) { error = R.string.eye_err_wink; phase = EyePhase.INTRO; return@LaunchedEffect }
+                WinkRef.v = EyeCalibration.mean(frames)
+                leftIsMpLeft = EyeCalibration.leftIsMpLeft(o, WinkRef.v!!)
+                act.beep()
+                phase = EyePhase.RELEASE
+            }
+            EyePhase.RELEASE -> {
+                val o = OpenRef.v!!
+                waitHold(400, 6000) { f -> f.blinkMpLeft < o.mpLeft + 0.15f && f.blinkMpRight < o.mpRight + 0.15f }
+                phase = EyePhase.BOTH
+            }
+            EyePhase.BOTH -> {
+                val o = OpenRef.v!!
+                act.beep()
+                val frames = waitHold(900, 12_000) { f -> f.blinkMpLeft > o.mpLeft + 0.25f && f.blinkMpRight > o.mpRight + 0.25f }
+                act.beep(2)
+                if (frames == null) { error = R.string.eye_err_both; phase = EyePhase.INTRO; return@LaunchedEffect }
+                val res = EyeCalibration.compute(o, WinkRef.v, EyeCalibration.mean(frames))
+                val p = res.profile
+                if (p == null) {
+                    error = when (res.error) {
+                        EyeCalibration.Error.LEFT_NOT_CLOSED -> R.string.eye_err_wink
+                        EyeCalibration.Error.RIGHT_NOT_OPEN -> R.string.eye_err_right_open
+                        EyeCalibration.Error.BOTH_NOT_CLOSED -> R.string.eye_err_both
+                        else -> R.string.eye_err_no_face
+                    }
+                    phase = EyePhase.INTRO; return@LaunchedEffect
+                }
+                // Önceki bakış kalibrasyonundan aşağı bakış eğimlerini koru
+                val old = ProfileStore.loadEye(act)
+                profile = if (old != null) p.withSlopes(old.slopeL, old.slopeR) else p
+                taps = 0
+                phase = EyePhase.PRACTICE
+            }
+        }
+    }
+
+    // Alıştırma: gerçek algılayıcıyla 3 sol göz kırpması
+    LaunchedEffect(phase, profile) {
+        val p = profile ?: return@LaunchedEffect
+        if (phase != EyePhase.PRACTICE) return@LaunchedEffect
+        val s = SettingsStore.load(act)
+        val st = EyeState(p)
+        val m = EyeGestureMachine(GestureConfig(minWinkMs = s.minWinkMs.toLong(), holdMs = s.holdMs.toLong(), bothMinMs = s.bothMinMs.toLong(), bothLongMs = s.bothLongMs.toLong()))
+        val a = floatArrayOf(0f, 0f)
+        act.frames.collect { r ->
+            val f = r.face ?: return@collect
+            st.update(f, 0.5f)
+            for (e in m.update(r.tMs, st.leftClosed, st.rightClosed, a, 0f, 0f)) {
+                if (e is GestureEvent.Tap && taps < 3) { taps++; act.beep() }
+            }
+        }
+    }
+
+    val lScore = if (leftIsMpLeft) mpL else mpR
+    val rScore = if (leftIsMpLeft) mpR else mpL
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        WizardHeader(step, total, stringResource(R.string.eye_title), onCancel)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(8.dp))
+            CameraBox(act, Modifier.fillMaxWidth(0.62f).aspectRatio(3f / 4f)) {
+                if (!faceOk) Text(stringResource(R.string.q_no_face), color = Color.White, modifier = Modifier.align(Alignment.Center))
+            }
+            Spacer(Modifier.height(18.dp))
+            val (title, body) = when (phase) {
+                EyePhase.INTRO -> R.string.eye_intro_title to R.string.eye_intro_body
+                EyePhase.OPEN -> R.string.eye_open_title to R.string.eye_open_body
+                EyePhase.WINK -> R.string.eye_wink_title to R.string.eye_wink_body
+                EyePhase.RELEASE -> R.string.eye_release_title to R.string.eye_release_body
+                EyePhase.BOTH -> R.string.eye_both_title to R.string.eye_both_body
+                EyePhase.PRACTICE -> R.string.eye_practice_title to R.string.eye_practice_body
+            }
+            WizardBody(stringResource(title), stringResource(body))
+            Spacer(Modifier.height(16.dp))
+            AppCard {
+                val p = profile
+                val cl = p?.closureL(lScore, 0.5f) ?: lScore
+                val cr = p?.closureR(rScore, 0.5f) ?: rScore
+                LiveMeter(stringResource(R.string.eye_left), cl.coerceIn(0f, 1f), if (p != null) EyeState.ON else null, active = p != null && cl > EyeState.ON)
+                Spacer(Modifier.height(12.dp))
+                LiveMeter(stringResource(R.string.eye_right), cr.coerceIn(0f, 1f), if (p != null) EyeState.ON else null, active = p != null && cr > EyeState.ON)
+                if (phase in listOf(EyePhase.OPEN, EyePhase.WINK, EyePhase.BOTH)) {
+                    Spacer(Modifier.height(14.dp))
+                    androidx.compose.material3.LinearProgressIndicator(progress = { phaseProgress }, modifier = Modifier.fillMaxWidth().clip(CircleShape))
+                }
+                if (phase == EyePhase.PRACTICE) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        repeat(3) { i ->
+                            val on = i < taps
+                            Box(
+                                Modifier.padding(horizontal = 8.dp).size(44.dp).clip(CircleShape)
+                                    .background(if (on) LocalExtra.current.success else MaterialTheme.colorScheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(if (on) Ic.Done else Ic.Eye, null, tint = if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
                     }
                 }
             }
-        } else {
-            Text(
-                "$progress / ${CALIB_POINTS.size}", color = Color(0x66FFFFFF), fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp),
-            )
+            error?.let {
+                Spacer(Modifier.height(12.dp))
+                Text(stringResource(it), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (phase) {
+                EyePhase.INTRO -> PrimaryButton(stringResource(if (error == null) R.string.start else R.string.try_again), { attempt++; phase = EyePhase.OPEN }, Modifier.fillMaxWidth(), Ic.Play, enabled = faceOk)
+                EyePhase.PRACTICE -> {
+                    SecondaryButton(stringResource(R.string.again), { phase = EyePhase.INTRO; profile = null }, Modifier.weight(1f), Ic.Refresh)
+                    PrimaryButton(stringResource(if (taps >= 3) R.string.next else R.string.skip), {
+                        profile?.let { ProfileStore.saveEye(act, it) }
+                        onDone()
+                    }, Modifier.weight(1f))
+                }
+                else -> PrimaryButton(stringResource(R.string.follow_instructions), {}, Modifier.fillMaxWidth(), enabled = false)
+            }
         }
     }
 }
 
-// =====================================================================================
-// 4) Test: oku hedeflere götür, sol göz kırparak tıkla
-// =====================================================================================
-
-private val TEST_TARGETS = listOf(
-    Offset(0.15f, 0.12f), Offset(0.85f, 0.12f), Offset(0.5f, 0.38f), Offset(0.15f, 0.62f), Offset(0.85f, 0.62f),
-)
+private object OpenRef { var v: com.begenc.phonecontrol.core.EyeSample? = null }
+private object WinkRef { var v: com.begenc.phonecontrol.core.EyeSample? = null }
 
 @Composable
-fun GazeTestScreen(
-    act: MainActivity, eye: EyeProfile, gaze: GazeModel,
-    onSave: () -> Unit, onRetry: () -> Unit, onCancel: () -> Unit,
-) {
-    SetupLifecycle(act)
-    HideSystemBars()
-    val view = LocalView.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    var cursor by remember { mutableStateOf(Offset(-500f, -500f)) }
-    var hits by remember { mutableStateOf(setOf<Int>()) }
-    var lastTap by remember { mutableStateOf<Offset?>(null) }
-    var pressing by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) { act.startCamera(null); onDispose { } }
-
-    LaunchedEffect(Unit) {
-        val s = SettingsStore.load(act)
-        val mapper = CursorMapper(gaze).apply { gain = s.gain.toDouble(); setSmoothing(s.smoothing) }
-        val blink = BlinkState(eye)
-        val machine = EyeGestureMachine(GestureConfig(minWinkMs = s.minWinkMs.toLong(), holdMs = s.holdMs.toLong()))
-        val scr = act.realScreenSize()
-        act.frames.collect { r ->
-            val f = r.face ?: return@collect
-            blink.update(f)
-            val pos = if (!blink.rightClosing) mapper.update(f.gazeFeatures(eye.rightEyeIsMeshRight), r.tMs, scr.x, scr.y)
-            else floatArrayOf(mapper.x, mapper.y)
-            cursor = Offset(pos[0], pos[1])
-            for (e in machine.update(r.tMs, blink.leftClosed, blink.rightClosed, pos[0], pos[1])) {
-                if (e is GestureEvent.Tap) {
-                    val local = Offset(e.x - origin.x, e.y - origin.y)
-                    lastTap = local
-                    val hitR = size.width * 0.13f
-                    val idx = TEST_TARGETS.indexOfFirst { t -> hypot(local.x - t.x * size.width, local.y - t.y * size.height) < hitR }
-                    if (idx >= 0) hits = hits + idx
-                    act.beep()
-                }
-            }
-            pressing = machine.phase == EyeGestureMachine.Phase.LEFT_PENDING || machine.phase == EyeGestureMachine.Phase.DRAGGING
-        }
-    }
-
-    Box(
-        Modifier.fillMaxSize().background(Color(0xFF0B1220)).onGloballyPositioned { c ->
-            size = c.size
-            val loc = IntArray(2); view.rootView.getLocationOnScreen(loc)
-            val p = c.positionInWindow()
-            origin = Offset(loc[0] + p.x, loc[1] + p.y)
-        },
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val r = this.size.width * 0.13f
-            TEST_TARGETS.forEachIndexed { i, t ->
-                val c = Offset(t.x * this.size.width, t.y * this.size.height)
-                drawCircle(if (i in hits) Color(0x5544DD77) else Color(0x22FFFFFF), r, c)
-                drawCircle(if (i in hits) Color(0xFF44DD77) else Color(0x88FFFFFF), r, c, style = Stroke(2.dp.toPx()))
-            }
-            lastTap?.let { drawCircle(Color(0xFFFFC83D), 6.dp.toPx(), it) }
-            // Ok imleci
-            val tip = Offset(cursor.x - origin.x, cursor.y - origin.y)
-            val s = 1.15f * density
-            val arrow = Path().apply {
-                moveTo(0f, 0f); lineTo(0f, 30f * s); lineTo(7.5f * s, 23f * s); lineTo(12.5f * s, 34f * s)
-                lineTo(17f * s, 32f * s); lineTo(12f * s, 21f * s); lineTo(22f * s, 21f * s); close()
-                translate(tip)
-            }
-            drawPath(arrow, if (pressing) Color(0xFFFFC83D) else Color.White)
-            drawPath(arrow, Color.Black, style = Stroke(2.dp.toPx()))
-        }
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp).padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("Test: oku dairelere götür ve SOL gözünü kırparak tıkla.", color = Color.White, fontWeight = FontWeight.SemiBold)
-            Text("İsabet: ${hits.size} / ${TEST_TARGETS.size} · İmleç kayıyorsa ayarlardan hassasiyeti değiştirebilir ya da tekrar kalibre edebilirsin.", color = Muted, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onCancel) { Text("İptal") }
-                OutlinedButton(onClick = onRetry) { Text("Tekrar kalibre et") }
-                Button(onClick = onSave) { Text("Kaydet") }
-            }
-        }
+fun Bullet(text: String) {
+    Row(Modifier.padding(vertical = 3.dp)) {
+        Box(Modifier.padding(top = 8.dp).size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+        Spacer(Modifier.width(10.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium)
     }
 }
