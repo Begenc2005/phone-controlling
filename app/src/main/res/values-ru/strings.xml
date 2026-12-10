@@ -226,8 +226,11 @@
     <string name="hand_pinch_click_body">Это ваше нажатие. Соедините и держите.</string>
     <string name="hand_pinch_volume_body">Это жест громкости. Соедините и держите.</string>
     <string name="hand_range_title">Удобная зона движения</string>
-    <string name="hand_range_body">Точка появится в центре и в каждом углу. Переместите открытую руку туда, где кажется, что вы указываете на точку, и замрите.</string>
+    <string name="hand_range_body">Точка появится в центре и в каждом углу. Для каждой СДВИГАЙТЕ открытую руку в её сторону (не просто наклоняйте) и держите до сигнала. Чем больше область, тем точнее указатель.</string>
     <string name="hand_range_now">Направьте ладонь на точку и держите</string>
+    <string name="hand_range_move">Ведите руку к точке</string>
+    <string name="hand_range_hold">Держите неподвижно…</string>
+    <string name="hand_err_move">Рука не сдвинулась к новой точке. Двигайте всю руку, а не только пальцы.</string>
     <string name="hand_err_open">Открытая ладонь не обнаружена. Покажите камере всю ладонь.</string>
     <string name="hand_err_pinch">Касание пальцев не обнаружено. Соедините их чётче.</string>
     <string name="hand_err_range">Зона движения слишком мала или рука потерялась. Используйте большую область.</string>

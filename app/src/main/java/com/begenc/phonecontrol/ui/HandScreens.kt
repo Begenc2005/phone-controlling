@@ -53,6 +53,7 @@ import com.begenc.phonecontrol.ui.theme.LocalExtra
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.hypot
 import kotlin.math.sqrt
 
 private val HAND_BONES = listOf(
@@ -96,11 +97,13 @@ fun HandSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit
     var closedIdx by remember { mutableFloatStateOf(0f) }
     var closedMid by remember { mutableFloatStateOf(0f) }
     var rangeIdx by remember { mutableIntStateOf(0) }
+    var rangeHint by remember { mutableIntStateOf(R.string.hand_range_now) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
 
     LaunchedEffect(Unit) { act.frames.collect { r -> hand = r.hand; imgW = r.imgW; imgH = r.imgH } }
 
+    LaunchedEffect(error) { CalibProbe.error = error?.let { act.resources.getResourceEntryName(it) } ?: "" }
     LaunchedEffect(phase, attempt) {
         CalibProbe.phase = "hand_" + phase.name
         suspend fun hold(ms: Long, timeout: Long, cond: (HandObs) -> Boolean): List<HandObs>? {
@@ -140,21 +143,46 @@ fun HandSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit
             }
             HPhase.RANGE -> {
                 val src = ArrayList<DoubleArray>(); val dst = ArrayList<DoubleArray>()
+                var prev: DoubleArray? = null
                 for ((i, t) in RANGE_TARGETS.withIndex()) {
-                    rangeIdx = i; CalibProbe.index = i
-                    delay(900)
-                    // Avuç 0.6 sn sabit kalınca yakala
-                    val g = hold(600, 15_000) { true }?.takeIf { it.size >= 5 } ?: run { error = R.string.hand_err_range; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
-                    val xs = g.map { it.palmX() }; val ys = g.map { it.palmY() }
-                    val sd = sqrt((xs.map { (it - xs.average()) * (it - xs.average()) }.average() + ys.map { (it - ys.average()) * (it - ys.average()) }.average()))
-                    if (sd > 0.03) { error = R.string.hand_err_still; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
-                    src += doubleArrayOf(xs.average(), ys.average())
+                    rangeIdx = i; CalibProbe.index = i; prog = 0f
+                    delay(450) // nokta yerine kaysın
+                    // 1) Önceki noktadan belirgin şekilde uzaklaşmasını bekle (tepki süresi ne olursa olsun)
+                    val p0 = prev
+                    if (p0 != null) {
+                        rangeHint = R.string.hand_range_move
+                        val moved = withTimeoutOrNull(20_000) {
+                            act.frames.first { r -> r.hand?.let { hypot(it.palmX() - p0[0], it.palmY() - p0[1]) > 0.045 } == true }
+                        }
+                        if (moved == null) { error = R.string.hand_err_move; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
+                    }
+                    // 2) Sonra 0.7 sn sabit kalınca yakala (pencere içi sapma küçük)
+                    rangeHint = R.string.hand_range_hold
+                    val win = ArrayDeque<Triple<Long, Float, Float>>()
+                    var cap: DoubleArray? = null
+                    withTimeoutOrNull(20_000) {
+                        act.frames.first { r ->
+                            val h = r.hand
+                            if (h == null) { win.clear(); prog = 0f; return@first false }
+                            win.addLast(Triple(r.tMs, h.palmX(), h.palmY()))
+                            while (win.size > 2 && r.tMs - win.elementAt(1).first >= 700) win.removeFirst()
+                            val mx = win.map { it.second }.average(); val my = win.map { it.third }.average()
+                            val dev = win.maxOf { hypot(it.second - mx, it.third - my) }
+                            if (dev > 0.018) { while (win.size > 1) win.removeFirst(); prog = 0f; return@first false }
+                            val span = r.tMs - win.first().first
+                            prog = (span / 700f).coerceIn(0f, 1f)
+                            if (span >= 700) { cap = doubleArrayOf(mx, my); true } else false
+                        }
+                    }
+                    val c = cap ?: run { error = R.string.hand_err_still; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
+                    prev = c
+                    src += c
                     dst += doubleArrayOf(origin.x + t.x * size.width.toDouble(), origin.y + t.y * size.height.toDouble())
                     act.beep()
                 }
-                // Avuç alanı çok küçükse (el hiç hareket etmedi) reddet
+                // Avuç alanı çok küçükse (el neredeyse hiç hareket etmedi) reddet
                 val spanX = src.maxOf { it[0] } - src.minOf { it[0] }; val spanY = src.maxOf { it[1] } - src.minOf { it[1] }
-                if (spanX < 0.08 || spanY < 0.06) { error = R.string.hand_err_range; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
+                if (spanX < 0.05 || spanY < 0.04) { error = R.string.hand_err_range; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
                 val map = Affine2D.fit(src, dst)
                 val scr = act.naturalScreenSize()
                 val p = HandProfile.build(openIdx, closedIdx, openMid, closedMid, map, scr.x, scr.y)
@@ -220,8 +248,8 @@ fun HandSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit
                     drawArc(Color.White, -90f, 360f * prog, false, p - Offset(26.dp.toPx(), 26.dp.toPx()), androidx.compose.ui.geometry.Size(52.dp.toPx(), 52.dp.toPx()), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
                 }
                 Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.hand_range_now), color = Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                    Text(if (hand == null) stringResource(R.string.q_no_hand) else "${rangeIdx + 1} / ${RANGE_TARGETS.size}", color = Color.White.copy(alpha = 0.6f))
+                    Text(stringResource(if (hand == null) R.string.q_no_hand else rangeHint), color = if (hand == null) Color(0xFFFFB95C) else Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Text("${rangeIdx + 1} / ${RANGE_TARGETS.size}", color = Color.White.copy(alpha = 0.6f))
                 }
             }
         }

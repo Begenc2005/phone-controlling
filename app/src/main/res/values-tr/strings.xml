@@ -226,8 +226,11 @@
     <string name="hand_pinch_click_body">Bu senin dokunman. Birleştir ve tut.</string>
     <string name="hand_pinch_volume_body">Bu ses hareketin. Birleştir ve tut.</string>
     <string name="hand_range_title">Rahat hareket alanın</string>
-    <string name="hand_range_body">Ortada ve her köşede bir nokta çıkacak. Açık elini noktayı gösteriyormuş gibi hissettiğin yere götür ve sabit tut.</string>
+    <string name="hand_range_body">Ortada ve her köşede bir nokta çıkacak. Her noktada açık elini o yöne doğru KAYDIR (sadece çevirme) ve beep sesine kadar sabit tut. Ne kadar geniş alan kullanırsan imleç o kadar hassas olur.</string>
     <string name="hand_range_now">Avucunla noktayı göster ve tut</string>
+    <string name="hand_range_move">Elini noktaya doğru götür</string>
+    <string name="hand_range_hold">Sabit tut…</string>
+    <string name="hand_err_move">El yeni noktaya doğru hareket etmedi. Sadece parmaklarını değil, tüm elini kaydır.</string>
     <string name="hand_err_open">Açık el algılanmadı. Avucunun tamamını kameraya göster.</string>
     <string name="hand_err_pinch">Parmakların birleştiği algılanmadı. Daha net birleştir.</string>
     <string name="hand_err_range">Hareket alanı çok küçük ya da el kayboldu. Daha geniş bir alan kullan.</string>

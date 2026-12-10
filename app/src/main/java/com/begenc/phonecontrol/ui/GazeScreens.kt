@@ -348,6 +348,7 @@ object CalibProbe {
     /** Sihirbazın o anki adımı (testler kareleri buna göre üretir). */
     @Volatile var phase = ""
     @Volatile var index = 0
+    @Volatile var error = ""
     @Volatile var progress = 0
     @Volatile var done = false
     @Volatile var target = Offset(0.5f, 0.5f)

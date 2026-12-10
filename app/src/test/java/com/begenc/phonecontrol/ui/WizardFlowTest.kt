@@ -178,17 +178,27 @@ class WizardFlowTest {
             val tg = listOf(0.5f to 0.5f, 0.1f to 0.08f, 0.9f to 0.08f, 0.9f to 0.92f, 0.1f to 0.92f)[i]
             return (0.3f + 0.4f * (1 - tg.first)) to (0.3f + 0.4f * tg.second)
         }
+        // Gerçekçi kullanıcı: yeni noktayı gördükten 1.2 sn sonra elini kaldırır, 0.5 sn'de oraya varır
+        var shownIdx = -1; var shownAt = 0L
+        var fromX = 0.5f; var fromY = 0.5f; var curX = 0.5f; var curY = 0.5f
+        fun humanPalm(t: Long): Pair<Float, Float> {
+            if (CalibProbe.index != shownIdx) { shownIdx = CalibProbe.index; shownAt = t; fromX = curX; fromY = curY }
+            val (tx, ty) = palmFor(shownIdx)
+            val k = ((t - shownAt - 1200) / 500f).coerceIn(0f, 1f)
+            curX = fromX + (tx - fromX) * k; curY = fromY + (ty - fromY) * k
+            return curX to curY
+        }
         drive(act, 60_000, { ProfileStore.loadHand(ctx) != null }) { t ->
             if (CalibProbe.phase == "hand_RANGE_INTRO" && !clickedRange) { clickedRange = true; act.click(R.string.start) }
             when (CalibProbe.phase) {
                 "hand_CLICK" -> fr(t, null, hand(0.5f, 0.5f, 1))
                 "hand_VOLUME" -> fr(t, null, hand(0.5f, 0.5f, 2))
-                "hand_RANGE" -> { val (x, y) = palmFor(CalibProbe.index); fr(t, null, hand(x, y, 0)) }
+                "hand_RANGE" -> { val (x, y) = humanPalm(t); fr(t, null, hand(x, y, 0)) }
                 else -> fr(t, null, hand(0.5f, 0.5f, 0))
             }
         }
         val hp = ProfileStore.loadHand(ctx)
-        println("El kalibrasyonu: profil=${hp != null}, son adım=${CalibProbe.phase}")
+        println("El kalibrasyonu: profil=${hp != null}, son adım=${CalibProbe.phase}, nokta=${CalibProbe.index}, hata=${CalibProbe.error}")
         assertNotNull(hp)
         val c = doubleArrayOf(0.5, 0.5); hp!!.map.apply(c)
         assertTrue("merkez → ekran merkezi", abs(c[0] - W / 2.0) < W * 0.05 && abs(c[1] - H / 2.0) < H * 0.05)

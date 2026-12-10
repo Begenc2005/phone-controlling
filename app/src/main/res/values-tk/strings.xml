@@ -226,8 +226,11 @@
     <string name="hand_pinch_click_body">Bu seniň basyşyň. Birleşdir we sakla.</string>
     <string name="hand_pinch_volume_body">Bu seniň ses hereketiň. Birleşdir we sakla.</string>
     <string name="hand_range_title">Amatly hereket meýdanyň</string>
-    <string name="hand_range_body">Ortada we her burçda nokat peýda bolar. Açyk eliňi nokady görkezýän ýaly duýýan ýeriňe eltip hereketsiz sakla.</string>
+    <string name="hand_range_body">Ortada we her burçda nokat peýda bolar. Her nokatda açyk eliňi şol tarapa SÜÝŞÜR (diňe öwürme) we sesli signala çenli hereketsiz sakla. Näçe giň meýdan ulansaň, görkeziji şonça takyk bolar.</string>
     <string name="hand_range_now">Aýaň bilen nokady görkez we sakla</string>
+    <string name="hand_range_move">Eliňi nokada tarap elt</string>
+    <string name="hand_range_hold">Hereketsiz sakla…</string>
+    <string name="hand_err_move">El täze nokada tarap hereket etmedi. Diňe barmaklaryňy däl, tutuş eliňi süýşür.</string>
     <string name="hand_err_open">Açyk el tapylmady. Tutuş aýaňy kamera görkez.</string>
     <string name="hand_err_pinch">Barmaklaryň birleşmegi tapylmady. Has aýdyň birleşdir.</string>
     <string name="hand_err_range">Hereket meýdany örän kiçi ýa-da el ýitdi. Has giň meýdan ulan.</string>

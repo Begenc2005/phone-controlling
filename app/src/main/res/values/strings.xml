@@ -226,8 +226,11 @@
     <string name="hand_pinch_click_body">This is your tap. Touch them together and hold.</string>
     <string name="hand_pinch_volume_body">This is your volume gesture. Touch them together and hold.</string>
     <string name="hand_range_title">Your comfortable area</string>
-    <string name="hand_range_body">A dot will appear in the centre and in each corner. Move your open hand to where it feels like pointing at the dot and hold still.</string>
+    <string name="hand_range_body">A dot will appear in the centre and in each corner. For each one, SLIDE your open hand in that direction (don\'t just tilt it) and hold still until the beep. The bigger the area you use, the more precise the pointer.</string>
     <string name="hand_range_now">Point your palm at the dot and hold</string>
+    <string name="hand_range_move">Move your hand toward the dot</string>
+    <string name="hand_range_hold">Hold still…</string>
+    <string name="hand_err_move">The hand did not move toward the new dot. Move your whole hand, not just the fingers.</string>
     <string name="hand_err_open">Open hand not detected. Show your whole palm to the camera.</string>
     <string name="hand_err_pinch">The fingers were not detected touching. Make the touch clearer.</string>
     <string name="hand_err_range">The movement area was too small or the hand was lost. Use a bigger area.</string>
