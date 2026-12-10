@@ -27,7 +27,7 @@ jobs:
           chmod +x gradlew
           # Maven Central bazen geçici 429 (hız sınırı) döndürür: 3 kez dene
           for i in 1 2 3; do
-            ./gradlew --no-daemon testDebugUnitTest --tests 'com.begenc.phonecontrol.core.*' assembleDebug && break
+            ./gradlew --no-daemon testDebugUnitTest --tests 'com.begenc.phonecontrol.core.*' --tests '*FlowTest*' assembleDebug && break
             [ "$i" = 3 ] && exit 1
             echo "Derleme başarısız, 60 sn sonra tekrar denenecek ($i/3)"; sleep 60
           done

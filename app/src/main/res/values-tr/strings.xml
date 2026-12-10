@@ -163,6 +163,7 @@
     <string name="q_no_face">Yüz görünmüyor</string>
     <string name="q_too_far">Biraz yaklaş</string>
     <string name="q_look_straight">Kameraya dönük dur</string>
+    <string name="camera_waiting">Kamera bekleniyor…</string>
     <string name="q_no_hand">Elini kameraya göster</string>
     <string name="face_title">Yüz kaydı</string>
     <string name="face_ready_title">Yüzünü kaydet</string>

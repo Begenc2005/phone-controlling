@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -103,10 +104,21 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
     val totalPoints = if (quick) QUICK.size else GRID.size + VALIDATION.size
     val pxPerMm = act.pxPerMm()
 
-    LaunchedEffect(Unit) { act.startCamera(null, face = true) }
+    var lastFrame by remember { mutableStateOf(0L) }
+    var now by remember { mutableStateOf(0L) }
+    LaunchedEffect(Unit) {
+        act.startCamera(null, face = true)
+        act.frames.collect { lastFrame = System.currentTimeMillis() }
+    }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
+    val noFrames = phase == GPhase.RUN && now - lastFrame > 1500
 
-    LaunchedEffect(phase, attempt) {
-        if (phase != GPhase.COUNTDOWN) return@LaunchedEffect
+    // DİKKAT: anahtar yalnızca 'attempt'. 'phase' anahtar olsaydı, aşağıda phase = RUN yapıldığı anda
+    // bu coroutine iptal olur ve kalibrasyon ilk noktada takılı kalırdı.
+    LaunchedEffect(attempt) {
+        if (attempt == 0) return@LaunchedEffect
+        phase = GPhase.COUNTDOWN
+        CalibProbe.progress = 0; CalibProbe.done = false
         val p = profile ?: run { error = R.string.gaze_err_need_eye; phase = GPhase.INTRO; return@LaunchedEffect }
         if (quick && existing == null) { error = R.string.gaze_err_need_gaze; phase = GPhase.INTRO; return@LaunchedEffect }
         for (i in 3 downTo 1) { count = i; delay(700) }
@@ -116,7 +128,7 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
 
         suspend fun collectAt(target: Offset): Collected? {
             for (tryNo in 0..1) {
-                dot = target; collecting = false
+                dot = target; collecting = false; CalibProbe.target = target
                 delay(if (progress == 0) 700 else 520) // hareket + gözün yerleşmesi
                 delay(380)
                 collecting = true
@@ -147,7 +159,7 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
         val list = if (quick) QUICK else GRID + VALIDATION
         for (t in list) {
             val c = collectAt(t) ?: run { error = R.string.gaze_err_samples; phase = GPhase.INTRO; return@LaunchedEffect }
-            all += c; progress++
+            all += c; progress++; CalibProbe.progress = progress
         }
         act.beep(2)
         phase = GPhase.FIT
@@ -190,6 +202,8 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
             }
         }
         phase = GPhase.RESULT
+        CalibProbe.meanMm = result?.meanMm ?: -1.0
+        CalibProbe.done = true
     }
 
     Box(
@@ -198,7 +212,7 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
         },
     ) {
         when (phase) {
-            GPhase.INTRO -> GazeIntro(quick, step, total, error, onCancel) { attempt++; phase = GPhase.COUNTDOWN }
+            GPhase.INTRO -> GazeIntro(quick, step, total, error, onCancel) { attempt++ }
             GPhase.COUNTDOWN -> Text("$count", color = Color.White, fontSize = 96.sp, modifier = Modifier.align(Alignment.Center))
             GPhase.RUN -> {
                 CalibDot(dot, collecting)
@@ -206,9 +220,12 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
                     "$progress / $totalPoints", color = Color.White.copy(alpha = 0.35f), style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
                 )
-                if (!faceOk) {
+                IconButton(onClick = onCancel, modifier = Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 12.dp)) {
+                    androidx.compose.material3.Icon(Ic.Close, stringResource(R.string.cancel), tint = Color.White.copy(alpha = 0.5f))
+                }
+                if (noFrames || !faceOk) {
                     Text(
-                        stringResource(R.string.q_no_face), color = Color(0xFFFFB95C), style = MaterialTheme.typography.titleMedium,
+                        stringResource(if (noFrames) R.string.camera_waiting else R.string.q_no_face), color = Color(0xFFFFB95C), style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = 40.dp),
                     )
                 }
@@ -220,7 +237,7 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
             }
             GPhase.RESULT -> GazeResult(
                 result!!, quick,
-                onRetry = { result = null; pending = null; attempt++; phase = GPhase.COUNTDOWN },
+                onRetry = { result = null; pending = null; attempt++ },
                 onSave = { pending?.invoke(); onDone() },
                 onCancel = onCancel,
             )
@@ -324,4 +341,15 @@ private fun GazeResult(r: CalibResult, quick: Boolean, onRetry: () -> Unit, onSa
             PrimaryButton(stringResource(if (quick) R.string.save else R.string.next), onSave, Modifier.weight(1f))
         }
     }
+}
+
+/** Testler için kalibrasyon ilerlemesi. */
+object CalibProbe {
+    /** Sihirbazın o anki adımı (testler kareleri buna göre üretir). */
+    @Volatile var phase = ""
+    @Volatile var index = 0
+    @Volatile var progress = 0
+    @Volatile var done = false
+    @Volatile var target = Offset(0.5f, 0.5f)
+    @Volatile var meanMm = -1.0
 }

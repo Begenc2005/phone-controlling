@@ -163,6 +163,7 @@
     <string name="q_no_face">Лицо не видно</string>
     <string name="q_too_far">Подвиньтесь ближе</string>
     <string name="q_look_straight">Повернитесь к камере</string>
+    <string name="camera_waiting">Ожидание камеры…</string>
     <string name="q_no_hand">Покажите руку камере</string>
     <string name="face_title">Распознавание лица</string>
     <string name="face_ready_title">Запишите лицо</string>

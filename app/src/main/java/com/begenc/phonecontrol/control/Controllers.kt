@@ -158,7 +158,7 @@ class EyeController(
             return
         }
         val scr = out.screenSize()
-        val w = scr[0].toFloat(); val h = scr[1].toFloat()
+        val w = scr[0].toFloat().coerceAtLeast(2f); val h = scr[1].toFloat().coerceAtLeast(2f)
         if (cx < 0) { cx = w / 2; cy = h / 2 }
 
         eyes.update(face, cy / h)
@@ -169,7 +169,8 @@ class EyeController(
         if (!freeze) {
             if (s.pointerSource == PointerSource.GAZE && cal != null) {
                 val g = face.gazeRaw()
-                val sx = w / cal.screenW; val sy = h / cal.screenH
+                val sx = if (cal.screenW > 0) w / cal.screenW else 1f
+                val sy = if (cal.screenH > 0) h / cal.screenH else 1f
                 cal.predict(g, false, pb); cal.predict(g, true, pr)
                 if (!dragging) {
                     val dx = pb[0] - pr[0]; val dy = pb[1] - pr[1]
@@ -291,10 +292,11 @@ class HandController(
         lost = 0
         pinch.update(hand)
         val scr = out.screenSize()
-        val w = scr[0].toFloat(); val h = scr[1].toFloat()
+        val w = scr[0].toFloat().coerceAtLeast(2f); val h = scr[1].toFloat().coerceAtLeast(2f)
         tmp[0] = hand.palmX().toDouble(); tmp[1] = hand.palmY().toDouble()
         profile.map.apply(tmp)
-        val sx = w / profile.screenW; val sy = h / profile.screenH
+        val sx = if (profile.screenW > 0) w / profile.screenW else 1f
+        val sy = if (profile.screenH > 0) h / profile.screenH else 1f
         val gx = w / 2 + (tmp[0] * sx - w / 2) * s.handSensitivity
         val gy = h / 2 + (tmp[1] * sy - h / 2) * s.handSensitivity
         smoother.update(t, gx, gy)

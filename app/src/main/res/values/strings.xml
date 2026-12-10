@@ -163,6 +163,7 @@
     <string name="q_no_face">Face not visible</string>
     <string name="q_too_far">Move a little closer</string>
     <string name="q_look_straight">Face the camera</string>
+    <string name="camera_waiting">Waiting for the camera…</string>
     <string name="q_no_hand">Show your hand to the camera</string>
     <string name="face_title">Face ID</string>
     <string name="face_ready_title">Register your face</string>

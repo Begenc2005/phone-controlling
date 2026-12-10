@@ -102,6 +102,7 @@ fun HandSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit
     LaunchedEffect(Unit) { act.frames.collect { r -> hand = r.hand; imgW = r.imgW; imgH = r.imgH } }
 
     LaunchedEffect(phase, attempt) {
+        CalibProbe.phase = "hand_" + phase.name
         suspend fun hold(ms: Long, timeout: Long, cond: (HandObs) -> Boolean): List<HandObs>? {
             val got = ArrayList<HandObs>(); var since = -1L
             return withTimeoutOrNull(timeout) {
@@ -140,7 +141,7 @@ fun HandSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit
             HPhase.RANGE -> {
                 val src = ArrayList<DoubleArray>(); val dst = ArrayList<DoubleArray>()
                 for ((i, t) in RANGE_TARGETS.withIndex()) {
-                    rangeIdx = i
+                    rangeIdx = i; CalibProbe.index = i
                     delay(900)
                     // Avuç 0.6 sn sabit kalınca yakala
                     val g = hold(600, 15_000) { true }?.takeIf { it.size >= 5 } ?: run { error = R.string.hand_err_range; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }

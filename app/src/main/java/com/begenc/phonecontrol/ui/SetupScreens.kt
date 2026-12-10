@@ -161,6 +161,7 @@ fun FaceEnrollScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Uni
 
     LaunchedEffect(Unit) { act.frames.collect { r -> quality = faceQuality(r.face) } }
     LaunchedEffect(phase) {
+        CalibProbe.phase = "face_" + phase.name
         when (phase) {
             EnrollPhase.COLLECTING -> {
                 error = null; progress = 0f
@@ -277,6 +278,7 @@ fun EyeSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit,
     }
 
     LaunchedEffect(phase, attempt) {
+        CalibProbe.phase = "eye_" + phase.name
         suspend fun collect(ms: Long, ok: (FaceObs) -> Boolean = { true }): List<FaceObs> {
             val list = mutableListOf<FaceObs>()
             val start = System.currentTimeMillis()
@@ -373,7 +375,7 @@ fun EyeSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit,
             val f = r.face ?: return@collect
             st.update(f, 0.5f)
             for (e in m.update(r.tMs, st.leftClosed, st.rightClosed, a, 0f, 0f)) {
-                if (e is GestureEvent.Tap && taps < 3) { taps++; act.beep() }
+                if (e is GestureEvent.Tap && taps < 3) { taps++; CalibProbe.index = taps; act.beep() }
             }
         }
     }

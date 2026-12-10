@@ -82,6 +82,7 @@ class ControlAccessibilityService : AccessibilityService() {
         }
         val r = rotation()
         if (r == Surface.ROTATION_90 || r == Surface.ROTATION_270) p.set(p.y, p.x)
+        if (p.x <= 0 || p.y <= 0) resources.displayMetrics.let { p.set(minOf(it.widthPixels, it.heightPixels), maxOf(it.widthPixels, it.heightPixels)) }
         return p
     }
 

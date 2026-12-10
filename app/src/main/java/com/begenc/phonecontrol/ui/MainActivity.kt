@@ -103,6 +103,9 @@ class MainActivity : ComponentActivity() {
         }
     }
     fun requestEmbedding() { pipeline?.requestEmbedding() }
+
+    /** Testler için: kameradan gelmiş gibi kare yayınla. */
+    internal fun emitFrameForTest(r: FrameResult) { _frames.tryEmit(r) }
     val cameraError: String? get() = pipeline?.error
 
     /** Doğal (dik) yönelimde gerçek ekran boyutu. */
@@ -112,6 +115,7 @@ class MainActivity : ComponentActivity() {
         else @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealSize(p)
         @Suppress("DEPRECATION") val r = windowManager.defaultDisplay.rotation
         if (r == Surface.ROTATION_90 || r == Surface.ROTATION_270) p.set(p.y, p.x)
+        if (p.x <= 0 || p.y <= 0) resources.displayMetrics.let { p.set(minOf(it.widthPixels, it.heightPixels), maxOf(it.widthPixels, it.heightPixels)) }
         return p
     }
 

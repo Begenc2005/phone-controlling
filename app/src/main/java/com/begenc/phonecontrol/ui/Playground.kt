@@ -105,6 +105,7 @@ fun PlaygroundScreen(act: MainActivity, mode: ControlMode, step: Int, total: Int
                 val p = local(x, y); taps++; lastTap = p; lastTapAt = System.nanoTime()
                 val idx = TARGETS.indexOfFirst { t -> hypot(p.x - t.nx * size.width, p.y - t.ny * size.height) <= t.mm * pxPerMm / 2 + 2.5f * pxPerMm }
                 if (idx >= 0 && idx !in hits) hits += idx
+                CalibProbe.index = hits.size
                 act.beep()
             }
             override fun dragStart(x: Float, y: Float) { trail.clear(); trail += local(x, y) }

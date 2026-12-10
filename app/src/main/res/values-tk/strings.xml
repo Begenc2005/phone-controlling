@@ -163,6 +163,7 @@
     <string name="q_no_face">Ýüz görünmeýär</string>
     <string name="q_too_far">Azajyk ýakynlaş</string>
     <string name="q_look_straight">Kamera tarap öwrül</string>
+    <string name="camera_waiting">Kamera garaşylýar…</string>
     <string name="q_no_hand">Eliňi kamera görkez</string>
     <string name="face_title">Ýüz hasaby</string>
     <string name="face_ready_title">Ýüzüňi hasaba al</string>
