@@ -61,4 +61,5 @@ class ScreenshotTest {
     @Test fun gazeIntro() = shot("gaze_intro_tk", "GAZE", AppLanguage.TK, ThemeMode.DARK)
     @Test fun handSetup() = shot("hand_setup_light_tr", "HAND", AppLanguage.TR, ThemeMode.LIGHT)
     @Test fun playground() = shot("playground_dark_en", "EYE_TEST", AppLanguage.EN, ThemeMode.DARK)
+    @Test fun handTestTr() = shot("hand_test_dark_tr", "HAND_TEST", AppLanguage.TR, ThemeMode.DARK, ControlMode.HAND)
 }

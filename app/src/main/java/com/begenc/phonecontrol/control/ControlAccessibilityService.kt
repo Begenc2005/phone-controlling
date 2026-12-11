@@ -121,6 +121,8 @@ class ControlAccessibilityService : AccessibilityService() {
 
     fun hideCursor() { overlay?.hide() }
 
+    fun setHud(h: com.begenc.phonecontrol.core.Hud?) { if (h == null) overlay?.setHud(null) else ensureOverlay()?.setHud(h) }
+
     fun stopOverlay() = removeOverlay()
 
     // ---------------- Dokunma ----------------

@@ -27,6 +27,20 @@ enum class PointerSource(@StringRes val label: Int, @StringRes val hint: Int) {
     HEAD(R.string.source_head, R.string.source_head_hint),
 }
 
+/** Göz modunun alt modları. */
+enum class EyeMode(@StringRes val label: Int, @StringRes val desc: Int) {
+    POINT(R.string.em_point, R.string.em_point_desc),
+    JOYSTICK(R.string.em_joy, R.string.em_joy_desc),
+}
+
+/** El modunun alt modları (çekirdekteki HandPointerMode ile aynı sırada). */
+enum class HandMode(@StringRes val label: Int, @StringRes val desc: Int, val pointer: com.begenc.phonecontrol.core.HandPointerMode) {
+    PALM(R.string.hm_palm, R.string.hm_palm_desc, com.begenc.phonecontrol.core.HandPointerMode.PALM),
+    PALM_JOYSTICK(R.string.hm_palm_joy, R.string.hm_palm_joy_desc, com.begenc.phonecontrol.core.HandPointerMode.PALM_JOYSTICK),
+    FINGER(R.string.hm_finger, R.string.hm_finger_desc, com.begenc.phonecontrol.core.HandPointerMode.FINGER),
+    FINGER_GRID(R.string.hm_grid, R.string.hm_grid_desc, com.begenc.phonecontrol.core.HandPointerMode.FINGER_GRID),
+}
+
 enum class Action(@StringRes val label: Int) {
     NONE(R.string.act_none),
     BACK(R.string.act_back),
@@ -48,9 +62,14 @@ data class AppSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.SYSTEM,
     // Göz modu
+    val eyeMode: EyeMode = EyeMode.POINT,
     val pointerSource: PointerSource = PointerSource.GAZE,
-    /** Bakış modunda başla ince ayar gücü 0..1 */
-    val headAssist: Float = 0.5f,
+    /** Bakış modunda başla ince ayar gücü 0..1 (baş hareketini iki kez saymasın diye varsayılan kapalı) */
+    val headAssist: Float = 0f,
+    /** Bakış joystick hızı (mm/sn) */
+    val eyeJoySpeed: Float = 30f,
+    /** Bakış joystick'inde durma bölgesinin ekrana oranı */
+    val eyeJoyZone: Float = 0.45f,
     /** 0 çevik .. 1 çok yumuşak */
     val eyeSmooth: Float = 0.5f,
     /** 0 hızlı tepki .. 1 çok kararlı */
@@ -64,6 +83,13 @@ data class AppSettings(
     val bothShort: Action = Action.BACK,
     val bothLong: Action = Action.TOGGLE_PAUSE,
     // El modu
+    val handMode: HandMode = HandMode.FINGER,
+    /** El joystick / ızgara hızı (mm/sn) */
+    val handJoySpeed: Float = 40f,
+    /** Kamera görüntüsünü ayna gibi çevir (elini sağa götürünce imleç sağa gitsin) */
+    val handMirror: Boolean = true,
+    /** Ekran köşesinde izlenen noktayı ve bölgeleri gösteren küçük gösterge */
+    val showHud: Boolean = true,
     val clickWithMiddle: Boolean = true,
     val handSensitivity: Float = 1f,
     val handSmooth: Float = 0.5f,
@@ -92,8 +118,11 @@ object SettingsStore {
             mode = p.enum("mode", d.mode),
             theme = p.enum("theme", d.theme),
             language = p.enum("language", d.language),
+            eyeMode = p.enum("eyeMode", d.eyeMode),
             pointerSource = p.enum("pointerSource", d.pointerSource),
-            headAssist = p.getFloat("headAssist", d.headAssist),
+            headAssist = p.getFloat("headAssist2", d.headAssist),
+            eyeJoySpeed = p.getFloat("eyeJoySpeed", d.eyeJoySpeed),
+            eyeJoyZone = p.getFloat("eyeJoyZone", d.eyeJoyZone),
             eyeSmooth = p.getFloat("eyeSmooth", d.eyeSmooth),
             eyeStability = p.getFloat("eyeStability", d.eyeStability),
             headSensitivity = p.getFloat("headSensitivity", d.headSensitivity),
@@ -104,6 +133,10 @@ object SettingsStore {
             bothLongMs = p.getInt("bothLongMs", d.bothLongMs),
             bothShort = p.enum("bothShort", d.bothShort),
             bothLong = p.enum("bothLong", d.bothLong),
+            handMode = p.enum("handMode", d.handMode),
+            handJoySpeed = p.getFloat("handJoySpeed", d.handJoySpeed),
+            handMirror = p.getBoolean("handMirror", d.handMirror),
+            showHud = p.getBoolean("showHud", d.showHud),
             clickWithMiddle = p.getBoolean("clickWithMiddle", d.clickWithMiddle),
             handSensitivity = p.getFloat("handSensitivity", d.handSensitivity),
             handSmooth = p.getFloat("handSmooth", d.handSmooth),
@@ -123,8 +156,11 @@ object SettingsStore {
             .putString("mode", s.mode.name)
             .putString("theme", s.theme.name)
             .putString("language", s.language.name)
+            .putString("eyeMode", s.eyeMode.name)
             .putString("pointerSource", s.pointerSource.name)
-            .putFloat("headAssist", s.headAssist)
+            .putFloat("headAssist2", s.headAssist)
+            .putFloat("eyeJoySpeed", s.eyeJoySpeed)
+            .putFloat("eyeJoyZone", s.eyeJoyZone)
             .putFloat("eyeSmooth", s.eyeSmooth)
             .putFloat("eyeStability", s.eyeStability)
             .putFloat("headSensitivity", s.headSensitivity)
@@ -135,6 +171,10 @@ object SettingsStore {
             .putInt("bothLongMs", s.bothLongMs)
             .putString("bothShort", s.bothShort.name)
             .putString("bothLong", s.bothLong.name)
+            .putString("handMode", s.handMode.name)
+            .putFloat("handJoySpeed", s.handJoySpeed)
+            .putBoolean("handMirror", s.handMirror)
+            .putBoolean("showHud", s.showHud)
             .putBoolean("clickWithMiddle", s.clickWithMiddle)
             .putFloat("handSensitivity", s.handSensitivity)
             .putFloat("handSmooth", s.handSmooth)

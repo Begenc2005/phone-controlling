@@ -40,8 +40,12 @@ import kotlinx.coroutines.flow.StateFlow
 /** Hangi kurulum adımları eksik. */
 object Readiness {
     class State(val camera: Boolean, val accessibility: Boolean, val face: Boolean, val eyes: Boolean, val gaze: Boolean, val hand: Boolean) {
-        fun ready(mode: ControlMode, source: PointerSource) = camera && accessibility && face &&
-            (if (mode == ControlMode.EYE) eyes && (gaze || source == PointerSource.HEAD) else hand)
+        /** Göz modu: kırpma kalibrasyonu + (bakış kalibrasyonu ya da baş ile işaretleme). El modu: çimdik kalibrasyonu isteğe bağlı. */
+        fun ready(mode: ControlMode, s: com.begenc.phonecontrol.data.AppSettings) = camera && accessibility && face &&
+            (if (mode == ControlMode.EYE) eyeReady(s) else true)
+
+        fun eyeReady(s: com.begenc.phonecontrol.data.AppSettings) =
+            eyes && (gaze || (s.eyeMode == com.begenc.phonecontrol.data.EyeMode.POINT && s.pointerSource == PointerSource.HEAD))
     }
 
     fun check(ctx: Context) = State(
@@ -93,7 +97,7 @@ class TrackingService : LifecycleService(), Actuator {
 
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         val s = SettingsStore.load(this)
-        val modeChanged = s.mode != mode || s.pointerSource != settings.pointerSource
+        val modeChanged = s.mode != mode || s.pointerSource != settings.pointerSource || s.eyeMode != settings.eyeMode
         settings = s
         if (modeChanged) rebuild() else controller?.applySettings(s)
         updateNotification()
@@ -169,9 +173,10 @@ class TrackingService : LifecycleService(), Actuator {
         val c: ModeController? = when (s.mode) {
             ControlMode.EYE -> ProfileStore.loadEye(this)?.let { eye ->
                 val gaze = ProfileStore.loadGaze(this)
-                if (gaze == null && s.pointerSource == PointerSource.GAZE) null else EyeController(eye, gaze, face, s, this)
+                if (gaze == null && (s.pointerSource == PointerSource.GAZE || s.eyeMode == com.begenc.phonecontrol.data.EyeMode.JOYSTICK)) null
+                else EyeController(eye, gaze, face, s, this)
             }
-            ControlMode.HAND -> ProfileStore.loadHand(this)?.let { HandController(it, face, s, this) }
+            ControlMode.HAND -> HandController(ProfileStore.loadHand(this) ?: com.begenc.phonecontrol.core.HandProfile.DEFAULT, face, s, this)
         }
         p.faceRun = if (s.mode == ControlMode.EYE) VisionPipeline.FaceRun.EVERY_FRAME else VisionPipeline.FaceRun.ON_REQUEST
         p.handsEnabled = s.mode == ControlMode.HAND
@@ -260,6 +265,7 @@ class TrackingService : LifecycleService(), Actuator {
     }
 
     override fun hideCursor() { ui { hideCursor() } }
+    override fun hud(h: com.begenc.phonecontrol.core.Hud?) { ui { setHud(h) } }
     override fun tap(x: Float, y: Float) { val d = toDisplay(x, y); val m = settings.magnet; val r = magnetPx(); ui { tap(d[0], d[1], m, r) }; click() }
     override fun dragStart(x: Float, y: Float) { val d = toDisplay(x, y); ui { dragStart(d[0], d[1]) } }
     override fun dragMove(x: Float, y: Float) { val d = toDisplay(x, y); ui { dragMove(d[0], d[1]) } }

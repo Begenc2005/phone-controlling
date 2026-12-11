@@ -8,7 +8,7 @@
     <string name="mode_eye">Eye control</string>
     <string name="mode_eye_desc">Pointer follows your gaze, wink to tap</string>
     <string name="mode_hand">Hand control</string>
-    <string name="mode_hand_desc">Pointer follows your palm, pinch to tap</string>
+    <string name="mode_hand_desc">Pointer follows your hand, pinch to tap</string>
     <string name="ready">Ready</string>
     <string name="not_set_up">Needs setup</string>
     <string name="ready_to_start">Ready to start</string>
@@ -164,6 +164,29 @@
     <string name="q_too_far">Move a little closer</string>
     <string name="q_look_straight">Face the camera</string>
     <string name="camera_waiting">Waiting for the camera…</string>
+    <string name="submode_title">Control style</string>
+    <string name="em_point">Pointer at your gaze</string>
+    <string name="em_point_desc">The pointer goes straight to where you look.</string>
+    <string name="em_joy">Gaze joystick</string>
+    <string name="em_joy_desc">Look at an edge of the screen and the pointer keeps moving that way at a steady speed. Look at the middle to stop.</string>
+    <string name="g_eye_joy_desc">Look toward the top, bottom, left, right or a corner of the screen: the pointer moves that way at a steady speed. Look at the centre to stop.</string>
+    <string name="hm_palm">Palm pointer</string>
+    <string name="hm_palm_desc">The pointer sits where your palm is. Tap: thumb + middle finger.</string>
+    <string name="hm_palm_joy">Palm joystick</string>
+    <string name="hm_palm_joy_desc">Move your palm away from the middle of the camera: the pointer keeps moving that way at a steady speed. Back to the middle = stop.</string>
+    <string name="hm_finger">Index finger pointer</string>
+    <string name="hm_finger_desc">Wherever your index fingertip is in the camera, the pointer is there. Tap: pinch thumb + middle finger.</string>
+    <string name="hm_grid">9-zone finger joystick</string>
+    <string name="hm_grid_desc">The camera is split into 9 squares. Index finger in the middle square = stop; in any other square the pointer moves that way at a steady speed.</string>
+    <string name="req_hand_cal_optional">Optional — makes pinch detection fit your hand</string>
+    <string name="s_joy_speed">Movement speed</string>
+    <string name="s_joy_speed_desc">Steady speed of the pointer in joystick modes</string>
+    <string name="s_joy_zone">Stop zone size</string>
+    <string name="s_joy_zone_desc">How much of the screen\'s middle counts as \"stop\"</string>
+    <string name="s_mirror">Mirror image</string>
+    <string name="s_mirror_desc">Move your hand right → pointer goes right. Turn off if it goes the wrong way.</string>
+    <string name="s_hud">Position indicator</string>
+    <string name="s_hud_desc">Small box in the corner showing where your hand or gaze is and the zones</string>
     <string name="q_no_hand">Show your hand to the camera</string>
     <string name="face_title">Face ID</string>
     <string name="face_ready_title">Register your face</string>

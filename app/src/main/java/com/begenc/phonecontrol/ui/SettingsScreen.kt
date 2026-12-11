@@ -36,6 +36,8 @@ import com.begenc.phonecontrol.control.TrackingService
 import com.begenc.phonecontrol.data.Action
 import com.begenc.phonecontrol.data.AppLanguage
 import com.begenc.phonecontrol.data.AppSettings
+import com.begenc.phonecontrol.data.EyeMode
+import com.begenc.phonecontrol.data.HandMode
 import com.begenc.phonecontrol.data.PointerSource
 import com.begenc.phonecontrol.data.ProfileStore
 import com.begenc.phonecontrol.data.SettingsStore
@@ -90,19 +92,27 @@ fun SettingsScreen(act: MainActivity, s: AppSettings, onBack: () -> Unit, onEnro
             // Göz modu
             SectionLabel(stringResource(R.string.mode_eye))
             AppCard(padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)) {
-                Text(stringResource(R.string.s_pointer_source), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+                SettingChoice(stringResource(R.string.submode_title), s.eyeMode, EyeMode.entries.toList(), { stringResource(it.label) }, { v -> upd { it.copy(eyeMode = v) } }, Ic.Eye)
+                Text(stringResource(s.eyeMode.desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (s.eyeMode == EyeMode.JOYSTICK) {
+                    SettingSlider(stringResource(R.string.s_joy_speed), s.eyeJoySpeed, 5f..120f, "${s.eyeJoySpeed.roundToInt()} mm/s", { v -> upd { it.copy(eyeJoySpeed = v) } }, stringResource(R.string.s_joy_speed_desc))
+                    SettingSlider(stringResource(R.string.s_joy_zone), s.eyeJoyZone, 0.25f..0.7f, pct(s.eyeJoyZone), { v -> upd { it.copy(eyeJoyZone = v) } }, stringResource(R.string.s_joy_zone_desc))
+                }
+                if (s.eyeMode == EyeMode.POINT) {
+                Text(stringResource(R.string.s_pointer_source), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
                 Spacer(Modifier.height(10.dp))
                 Segmented(PointerSource.entries.toList(), s.pointerSource, label = { stringResource(it.label) }, icon = { if (it == PointerSource.GAZE) Ic.Eye else Ic.Face }) { v ->
                     upd { it.copy(pointerSource = v) }
                 }
                 Text(stringResource(s.pointerSource.hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-                if (s.pointerSource == PointerSource.GAZE) {
+                }
+                if (s.eyeMode == EyeMode.POINT && s.pointerSource == PointerSource.GAZE) {
                     SettingSlider(stringResource(R.string.s_head_assist), s.headAssist, 0f..1f, pct(s.headAssist), { v -> upd { it.copy(headAssist = v) } }, stringResource(R.string.s_head_assist_desc))
-                } else {
+                } else if (s.eyeMode == EyeMode.POINT) {
                     SettingSlider(stringResource(R.string.s_head_sens), s.headSensitivity, 0.5f..2f, "×%.1f".format(s.headSensitivity), { v -> upd { it.copy(headSensitivity = v) } })
                 }
-                SettingSlider(stringResource(R.string.s_smooth), s.eyeSmooth, 0f..1f, pct(s.eyeSmooth), { v -> upd { it.copy(eyeSmooth = v) } }, stringResource(R.string.s_smooth_desc))
-                SettingSlider(stringResource(R.string.s_stability), s.eyeStability, 0f..1f, pct(s.eyeStability), { v -> upd { it.copy(eyeStability = v) } }, stringResource(R.string.s_stability_desc))
+                if (s.eyeMode == EyeMode.POINT) SettingSlider(stringResource(R.string.s_smooth), s.eyeSmooth, 0f..1f, pct(s.eyeSmooth), { v -> upd { it.copy(eyeSmooth = v) } }, stringResource(R.string.s_smooth_desc))
+                if (s.eyeMode == EyeMode.POINT) SettingSlider(stringResource(R.string.s_stability), s.eyeStability, 0f..1f, pct(s.eyeStability), { v -> upd { it.copy(eyeStability = v) } }, stringResource(R.string.s_stability_desc))
                 SettingSwitch(stringResource(R.string.s_magnet), s.magnet, { v -> upd { it.copy(magnet = v) } }, stringResource(R.string.s_magnet_desc), Ic.Target)
                 SettingChoice(stringResource(R.string.s_both_short), s.bothShort, actions, { stringResource(it.label) }, { v -> upd { it.copy(bothShort = v) } }, Ic.Smile)
                 SettingChoice(stringResource(R.string.s_both_long), s.bothLong, actions, { stringResource(it.label) }, { v -> upd { it.copy(bothLong = v) } }, Ic.Smile)
@@ -119,11 +129,17 @@ fun SettingsScreen(act: MainActivity, s: AppSettings, onBack: () -> Unit, onEnro
             // El modu
             SectionLabel(stringResource(R.string.mode_hand))
             AppCard(padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)) {
+                SettingChoice(stringResource(R.string.submode_title), s.handMode, HandMode.entries.toList(), { stringResource(it.label) }, { v -> upd { it.copy(handMode = v) } }, Ic.FrontHand)
+                Text(stringResource(s.handMode.desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val joyMode = s.handMode == HandMode.PALM_JOYSTICK || s.handMode == HandMode.FINGER_GRID
+                if (joyMode) SettingSlider(stringResource(R.string.s_joy_speed), s.handJoySpeed, 5f..150f, "${s.handJoySpeed.roundToInt()} mm/s", { v -> upd { it.copy(handJoySpeed = v) } }, stringResource(R.string.s_joy_speed_desc))
+                SettingSwitch(stringResource(R.string.s_mirror), s.handMirror, { v -> upd { it.copy(handMirror = v) } }, stringResource(R.string.s_mirror_desc), Ic.Swipe)
+                SettingSwitch(stringResource(R.string.s_hud), s.showHud, { v -> upd { it.copy(showHud = v) } }, stringResource(R.string.s_hud_desc), Ic.Target)
                 SettingChoice(
                     stringResource(R.string.s_click_finger), s.clickWithMiddle, listOf(true, false),
                     { stringResource(if (it) R.string.finger_middle else R.string.finger_index) }, { v -> upd { it.copy(clickWithMiddle = v) } }, Ic.Touch,
                 )
-                SettingSlider(stringResource(R.string.s_hand_sens), s.handSensitivity, 0.6f..2.2f, "×%.1f".format(s.handSensitivity), { v -> upd { it.copy(handSensitivity = v) } }, stringResource(R.string.s_hand_sens_desc))
+                if (!joyMode) SettingSlider(stringResource(R.string.s_hand_sens), s.handSensitivity, 0.6f..2.2f, "×%.1f".format(s.handSensitivity), { v -> upd { it.copy(handSensitivity = v) } }, stringResource(R.string.s_hand_sens_desc))
                 SettingSlider(stringResource(R.string.s_smooth), s.handSmooth, 0f..1f, pct(s.handSmooth), { v -> upd { it.copy(handSmooth = v) } })
                 SettingSlider(stringResource(R.string.s_pinch_hold), s.pinchHoldMs.toFloat(), 250f..1000f, "${s.pinchHoldMs} ms", { v -> upd { it.copy(pinchHoldMs = (v / 50).roundToInt() * 50) } })
                 SettingSwitch(stringResource(R.string.s_hand_volume), s.handVolume, { v -> upd { it.copy(handVolume = v) } }, stringResource(R.string.s_hand_volume_desc), Ic.Volume)

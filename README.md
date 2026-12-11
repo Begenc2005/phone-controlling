@@ -8,6 +8,10 @@ Arka planda çalışan bir Android uygulaması. Ön kamera ile **iki ayrı modda
 
 ## 👁 Göz modu
 
+İki kontrol şekli:
+- **İmleç bakışında** — ok doğrudan baktığın yere gider (bakış kalibrasyonu gerekir; istersen "Baş" kaynağı).
+- **Bakış joystick'i** — ekranın bir kenarına/köşesine bakınca ok o yöne **sabit hızla** ilerler, ortaya bakınca durur. Hız ve durma bölgesi ayarlanır. Mutlak bakış doğruluğu düşük olsa bile güvenilir çalışır.
+
 | Hareket | Sonuç |
 |---|---|
 | Ekranda bir yere **bak** | Ok oraya gider; baktıkça daha da sabitlenir |
@@ -20,6 +24,15 @@ Arka planda çalışan bir Android uygulaması. Ön kamera ile **iki ayrı modda
 Normal göz kırpmaları ve aşağı bakınca göz kapağının inmesi tıklama sayılmaz. İmleç kaynağı olarak **Bakış** (varsayılan) ya da en hassas seçenek olan **Baş** seçilebilir.
 
 ## ✋ El modu
+
+Dört kontrol şekli:
+1. **Avuç imleci** — ok avucunun olduğu yerde.
+2. **Avuç joystick'i** — avucunu kameranın ortasından bir yöne kaydır, ok o yöne sabit hızla akar; ortaya dön = dur.
+3. **İşaret parmağı imleci** (varsayılan) — işaret parmağının ucu kamerada neredeyse ok orada.
+4. **9 bölgeli parmak joystick'i** — kamera 9 kareye bölünür; parmak ortadaysa ok durur, diğer karelerde o yöne sabit hızla gider.
+
+Parmaklar birbirine **yaklaşırken** ok donar; böylece çimdik eli kaydırsa da dokunma tam çimdikten önceki noktaya düşer, bırakınca ve sürüklerken ok zıplamaz (testte: sapma 0,04 mm, en büyük sıçrama < 1 mm).
+Görüntü ayna gibi çevrilir (elini sağa götür → ok sağa); köşedeki küçük **konum göstergesi** elinin/bakışının nerede algılandığını ve bölgeleri gösterir.
 
 | Hareket | Sonuç |
 |---|---|

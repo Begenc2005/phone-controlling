@@ -20,6 +20,9 @@ data class HandProfile(
     fun encode() = "$openIdx,$closedIdx,$openMid,$closedMid,$screenW,$screenH;${map.encode()}"
 
     companion object {
+        /** Kalibrasyon yapılmamışsa: tipik yetişkin eli (metre). */
+        val DEFAULT = HandProfile(0.085f, 0.018f, 0.095f, 0.02f, Affine2D.IDENTITY, 0, 0)
+
         fun decode(s: String?): HandProfile? = try {
             val (a, b) = s!!.split(";")
             val v = a.split(",")
@@ -38,15 +41,19 @@ data class HandProfile(
 class PinchDetector(var profile: HandProfile) {
     var idx = false; private set
     var mid = false; private set
+    /** 0 = parmaklar değiyor, 1 = açık el. Çimdik algılanmadan ÖNCE imleci dondurmak için. */
+    var ratioIdx = 1f; private set
+    var ratioMid = 1f; private set
     private var idxC = 0; private var midC = 0
 
-    fun reset() { idx = false; mid = false; idxC = 0; midC = 0 }
+    fun reset() { idx = false; mid = false; idxC = 0; midC = 0; ratioIdx = 1f; ratioMid = 1f }
 
     fun update(h: HandObs) {
         val di = h.pinchIndex(); val dm = h.pinchMiddle()
         // İki parmak birden başparmağa yakınsa en yakını kazanır
         val ni = (di - profile.closedIdx) / max(0.01f, profile.openIdx - profile.closedIdx)
         val nm = (dm - profile.closedMid) / max(0.01f, profile.openMid - profile.closedMid)
+        ratioIdx = ni; ratioMid = nm
         val wantI = if (idx) di < profile.thrIdx(false) else di < profile.thrIdx(true) && ni <= nm
         val wantM = if (mid) dm < profile.thrMid(false) else dm < profile.thrMid(true) && nm < ni
         idxC = if (wantI) idxC + 1 else 0
@@ -70,7 +77,7 @@ data class HandConfig(
     val minPinchMs: Long = 50,
     val holdMs: Long = 450,
     /** Çimdikteyken bu kadar (mm) hareket edilirse hemen sürükleme başlar. */
-    val dragStartMm: Float = 7f,
+    val dragStartMm: Float = 12f,
     val poseHoldMs: Long = 550,
     /** Ses için bir adım = avucun kamera yüksekliğinin bu oranı kadar dikey hareket. */
     val volumeStep: Float = 0.045f,

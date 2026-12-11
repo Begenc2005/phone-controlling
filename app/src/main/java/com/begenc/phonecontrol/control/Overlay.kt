@@ -70,7 +70,49 @@ class CursorOverlayView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         rippleX = px; rippleY = py; rippleStartNs = System.nanoTime(); kick()
     }
 
-    fun hide() { visibility = INVISIBLE; x = -1f; highlight = null }
+    fun hide() { visibility = INVISIBLE; x = -1f; highlight = null; hud = null }
+
+    private var hud: com.begenc.phonecontrol.core.Hud? = null
+    fun setHud(h: com.begenc.phonecontrol.core.Hud?) { if (h != hud) { hud = h; invalidate() } }
+
+    private val hudBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(150, 9, 12, 20) }
+    private val hudLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * d; color = Color.argb(120, 255, 255, 255) }
+    private val hudActive = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(110, 142, 155, 255) }
+    private val hudDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val hudRect = RectF()
+
+    /** Sağ alt köşede: kamera çerçevesi, bölgeler ve izlenen nokta (ayna görüntü). */
+    private fun drawHud(c: Canvas, h: com.begenc.phonecontrol.core.Hud) {
+        val hh = 120f * d
+        val ww = (hh * h.aspect).coerceIn(56f * d, 140f * d)
+        val right = width - 14f * d; val bottom = height - 96f * d
+        hudRect.set(right - ww, bottom - hh, right, bottom)
+        val r = 12f * d
+        c.drawRoundRect(hudRect, r, r, hudBg)
+        val l = hudRect.left; val t = hudRect.top
+        when (h.kind) {
+            2 -> {
+                val lo = 0.5f - h.zone / 2; val hi = 0.5f + h.zone / 2
+                val xs = floatArrayOf(0f, lo, hi, 1f)
+                // Aktif hücre
+                val ix = (h.dirX.let { if (it > 0.3f) 2 else if (it < -0.3f) 0 else 1 })
+                val iy = (h.dirY.let { if (it > 0.3f) 2 else if (it < -0.3f) 0 else 1 })
+                c.drawRect(l + xs[ix] * ww, t + xs[iy] * hh, l + xs[ix + 1] * ww, t + xs[iy + 1] * hh, hudActive)
+                for (v in floatArrayOf(lo, hi)) {
+                    c.drawLine(l + v * ww, t, l + v * ww, t + hh, hudLine)
+                    c.drawLine(l, t + v * hh, l + ww, t + v * hh, hudLine)
+                }
+            }
+            1 -> {
+                if (h.dirX != 0f || h.dirY != 0f) {
+                    c.drawLine(l + ww / 2, t + hh / 2, l + ww / 2 + h.dirX * ww * 0.45f, t + hh / 2 + h.dirY * ww * 0.45f, hudLine)
+                }
+                c.drawCircle(l + ww / 2, t + hh / 2, h.zone * ww, hudLine)
+            }
+        }
+        hudDot.color = if (h.frozen) Color.rgb(255, 196, 92) else Color.rgb(61, 220, 196)
+        c.drawCircle(l + h.x.coerceIn(0f, 1f) * ww, t + h.y.coerceIn(0f, 1f) * hh, 5f * d, hudDot)
+    }
 
     private fun kick() {
         if (!running) { running = true; lastFrameNs = 0L; Choreographer.getInstance().postFrameCallback(this) }
@@ -94,6 +136,7 @@ class CursorOverlayView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
     }
 
     override fun onDraw(c: Canvas) {
+        hud?.let { drawHud(c, it) }
         if (x < 0) return
         getLocationOnScreen(loc)
         c.save()

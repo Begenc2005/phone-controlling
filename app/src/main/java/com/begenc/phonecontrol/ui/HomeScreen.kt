@@ -93,7 +93,7 @@ fun HomeScreen(
     val running by TrackingService.running.collectAsState()
     val status by TrackingService.status.collectAsState()
     val mode = settings.mode
-    val modeReady = ready.ready(mode, settings.pointerSource)
+    val modeReady = ready.ready(mode, settings)
     var a11yDialog by remember { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permTick++ }
@@ -132,13 +132,15 @@ fun HomeScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ModeCard(
                 Modifier.weight(1f), Ic.EyeFill, stringResource(R.string.mode_eye), stringResource(R.string.mode_eye_desc),
-                selected = mode == ControlMode.EYE, configured = ready.ready(ControlMode.EYE, settings.pointerSource) || (ready.eyes && ready.gaze),
+                selected = mode == ControlMode.EYE, configured = ready.eyeReady(settings),
             ) { SettingsStore.update(act) { it.copy(mode = ControlMode.EYE) } }
             ModeCard(
                 Modifier.weight(1f), Ic.HandFill, stringResource(R.string.mode_hand), stringResource(R.string.mode_hand_desc),
-                selected = mode == ControlMode.HAND, configured = ready.hand,
+                selected = mode == ControlMode.HAND, configured = true,
             ) { SettingsStore.update(act) { it.copy(mode = ControlMode.HAND) } }
         }
+
+        SubModePicker(act, settings)
 
         HeroCard(running, status, mode, modeReady, ready, onClick = { primaryAction() })
 
@@ -152,10 +154,13 @@ fun HomeScreen(
             CheckRow(Ic.Face, stringResource(R.string.req_face), stringResource(R.string.req_face_desc), ready.face, stringResource(R.string.register)) { onEnrollFace() }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             if (mode == ControlMode.EYE) {
-                val ok = ready.eyes && (ready.gaze || settings.pointerSource == PointerSource.HEAD)
-                CheckRow(Ic.Target, stringResource(R.string.req_eye_cal), stringResource(R.string.req_eye_cal_desc), ok, stringResource(R.string.calibrate)) { onSetup(ControlMode.EYE, false) }
+                CheckRow(Ic.Target, stringResource(R.string.req_eye_cal), stringResource(R.string.req_eye_cal_desc), ready.eyeReady(settings), stringResource(R.string.calibrate)) { onSetup(ControlMode.EYE, false) }
             } else {
-                CheckRow(Ic.Pinch, stringResource(R.string.req_hand_cal), stringResource(R.string.req_hand_cal_desc), ready.hand, stringResource(R.string.calibrate)) { onSetup(ControlMode.HAND, false) }
+                CheckRow(
+                    Ic.Pinch, stringResource(R.string.req_hand_cal),
+                    stringResource(if (ready.hand) R.string.req_hand_cal_desc else R.string.req_hand_cal_optional),
+                    ready.hand, stringResource(R.string.calibrate), optional = true,
+                ) { onSetup(ControlMode.HAND, false) }
             }
         }
 
@@ -202,6 +207,47 @@ fun HomeScreen(
             },
             dismissButton = { TextButton(onClick = { a11yDialog = false }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+}
+
+/** Seçili modun alt modları: göz için 2, el için 4. */
+@Composable
+private fun SubModePicker(act: MainActivity, s: AppSettings) {
+    val cs = MaterialTheme.colorScheme
+    AppCard(padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+        Text(
+            stringResource(R.string.submode_title).uppercase(), style = com.begenc.phonecontrol.ui.theme.Overline, color = cs.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp, top = 6.dp, bottom = 4.dp),
+        )
+        val items: List<Triple<Int, Int, Boolean>> = if (s.mode == ControlMode.EYE) {
+            com.begenc.phonecontrol.data.EyeMode.entries.map { Triple(it.label, it.desc, it == s.eyeMode) }
+        } else {
+            com.begenc.phonecontrol.data.HandMode.entries.map { Triple(it.label, it.desc, it == s.handMode) }
+        }
+        items.forEachIndexed { i, (label, desc, sel) ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(if (sel) cs.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
+                    .clickable {
+                        SettingsStore.update(act) {
+                            if (it.mode == ControlMode.EYE) it.copy(eyeMode = com.begenc.phonecontrol.data.EyeMode.entries[i])
+                            else it.copy(handMode = com.begenc.phonecontrol.data.HandMode.entries[i])
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(22.dp).clip(CircleShape).border(2.dp, if (sel) cs.primary else cs.outline, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { if (sel) Box(Modifier.size(11.dp).clip(CircleShape).background(cs.primary)) }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(desc), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 
@@ -295,11 +341,14 @@ private fun HeroCard(running: Boolean, status: Status, mode: ControlMode, modeRe
 }
 
 @Composable
-private fun CheckRow(icon: ImageVector, title: String, desc: String, ok: Boolean, action: String, onFix: () -> Unit) {
+private fun CheckRow(icon: ImageVector, title: String, desc: String, ok: Boolean, action: String, optional: Boolean = false, onFix: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val ex = LocalExtra.current
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconBadge(icon, if (ok) ex.success else cs.tertiary, if (ok) ex.successContainer else cs.tertiaryContainer, 40.dp)
+        IconBadge(
+            icon, if (ok) ex.success else if (optional) cs.primary else cs.tertiary,
+            if (ok) ex.successContainer else if (optional) cs.primaryContainer else cs.tertiaryContainer, 40.dp,
+        )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
@@ -328,7 +377,16 @@ private fun ToolTile(modifier: Modifier, icon: ImageVector, label: String, onCli
 @Composable
 fun EyeGuide(s: AppSettings) {
     val cs = MaterialTheme.colorScheme
-    InfoRow(Ic.Eye, stringResource(R.string.g_eye_move), stringResource(if (s.pointerSource == PointerSource.GAZE) R.string.g_eye_move_desc else R.string.g_head_move_desc))
+    InfoRow(
+        Ic.Eye, stringResource(R.string.g_eye_move),
+        stringResource(
+            when {
+                s.eyeMode == com.begenc.phonecontrol.data.EyeMode.JOYSTICK -> R.string.g_eye_joy_desc
+                s.pointerSource == PointerSource.GAZE -> R.string.g_eye_move_desc
+                else -> R.string.g_head_move_desc
+            },
+        ),
+    )
     InfoRow(Ic.Touch, stringResource(R.string.g_eye_tap), stringResource(R.string.g_eye_tap_desc), cs.secondary, cs.secondaryContainer)
     InfoRow(Ic.Swipe, stringResource(R.string.g_eye_drag), stringResource(R.string.g_eye_drag_desc), cs.secondary, cs.secondaryContainer)
     InfoRow(Ic.Smile, stringResource(R.string.g_eye_both), stringResource(R.string.g_eye_both_desc, stringResource(s.bothShort.label), stringResource(s.bothLong.label)), cs.tertiary, cs.tertiaryContainer)
@@ -339,7 +397,7 @@ fun HandGuide(s: AppSettings) {
     val cs = MaterialTheme.colorScheme
     val clickF = stringResource(if (s.clickWithMiddle) R.string.finger_middle else R.string.finger_index)
     val volF = stringResource(if (s.clickWithMiddle) R.string.finger_index else R.string.finger_middle)
-    InfoRow(Ic.FrontHand, stringResource(R.string.g_hand_move), stringResource(R.string.g_hand_move_desc))
+    InfoRow(Ic.FrontHand, stringResource(R.string.g_hand_move), stringResource(s.handMode.desc))
     InfoRow(Ic.Touch, stringResource(R.string.g_hand_tap), stringResource(R.string.g_hand_tap_desc, clickF), cs.secondary, cs.secondaryContainer)
     InfoRow(Ic.Swipe, stringResource(R.string.g_hand_drag), stringResource(R.string.g_hand_drag_desc, clickF), cs.secondary, cs.secondaryContainer)
     if (s.handVolume) InfoRow(Ic.Volume, stringResource(R.string.g_hand_volume), stringResource(R.string.g_hand_volume_desc, volF), cs.tertiary, cs.tertiaryContainer)

@@ -14,12 +14,16 @@ import com.begenc.phonecontrol.core.HandEvent
 import com.begenc.phonecontrol.core.HandGestureMachine
 import com.begenc.phonecontrol.core.HandPose
 import com.begenc.phonecontrol.core.HandProfile
+import com.begenc.phonecontrol.core.Hud
+import com.begenc.phonecontrol.core.GazeJoystick
+import com.begenc.phonecontrol.core.HandPointer
 import com.begenc.phonecontrol.core.OneEuroFilter
 import com.begenc.phonecontrol.core.PinchDetector
 import com.begenc.phonecontrol.core.PointerSmoother
 import com.begenc.phonecontrol.core.PositionHistory
 import com.begenc.phonecontrol.data.Action
 import com.begenc.phonecontrol.data.AppSettings
+import com.begenc.phonecontrol.data.EyeMode
 import com.begenc.phonecontrol.data.PointerSource
 import com.begenc.phonecontrol.vision.FrameResult
 
@@ -36,6 +40,8 @@ interface Actuator {
     fun screenSize(): IntArray
     fun pxPerMm(): Float
     fun cursor(x: Float, y: Float, state: CursorState, progress: Float)
+    /** Köşe göstergesi (izlenen nokta + bölgeler); null = gizle */
+    fun hud(h: Hud?)
     fun hideCursor()
     fun tap(x: Float, y: Float)
     fun dragStart(x: Float, y: Float)
@@ -105,9 +111,13 @@ class EyeController(
     private val machine = EyeGestureMachine()
     private val history = PositionHistory()
     private val pxPerMm = out.pxPerMm().toDouble()
+    // Kalibrasyonda kişi kıpırdadıysa ölçülen gürültü abartılı çıkar → eşikler büyür ve imleç yapışır.
+    // Bu yüzden 1.5–5 mm arasına sınırlanır.
     private val fixation = FixationFilter(
-        (cal?.noiseBoth?.get(0) ?: 60.0), (cal?.noiseBoth?.get(1) ?: 80.0),
+        (cal?.noiseBoth?.get(0) ?: 60.0).coerceIn(1.5 * out.pxPerMm(), 5.0 * out.pxPerMm()),
+        (cal?.noiseBoth?.get(1) ?: 80.0).coerceIn(1.5 * out.pxPerMm(), 5.0 * out.pxPerMm()),
     )
+    private val joy = GazeJoystick(out.pxPerMm())
     private val headX = OneEuroFilter(1.2, 30.0); private val headY = OneEuroFilter(1.2, 30.0)
     private val headPointer = PointerSmoother(pxPerMm)
     private var headRef: DoubleArray? = null
@@ -133,6 +143,8 @@ class EyeController(
         headPointer.minCutoff = 2.2 - 1.6 * s.eyeSmooth
         headPointer.beta = 0.02
         headPointer.leashMm = 0.3 + 0.8 * s.eyeStability
+        joy.speedMmS = s.eyeJoySpeed
+        joy.center = s.eyeJoyZone
     }
 
     /** Baş yönü (fx, fy) yumuşatılmış. */
@@ -166,7 +178,17 @@ class EyeController(
         val freeze = if (dragging) eyes.rightMovingWink else eyes.leftMoving || eyes.rightMoving
         val hd = head(t, face)
 
-        if (!freeze) {
+        if (s.eyeMode == EyeMode.JOYSTICK && cal != null) {
+            // Bakış yönü = hareket yönü. Göz kapanırken (tıklama/sürükleme başlangıcı) hareket durur.
+            val g = face.gazeRaw()
+            val sx = if (cal.screenW > 0) w / cal.screenW else 1f
+            val sy = if (cal.screenH > 0) h / cal.screenH else 1f
+            cal.predict(g, dragging, pb)
+            val m = joy.update(t, (pb[0] * sx).toFloat(), (pb[1] * sy).toFloat(), w, h, freeze || machine.phase == EyeGestureMachine.Phase.LEFT_PENDING)
+            cx = (cx + m[0]).coerceIn(0f, w - 1); cy = (cy + m[1]).coerceIn(0f, h - 1)
+            if (!freeze) history.add(t, cx, cy)
+            out.hud(if (s.showHud) joy.hud else null)
+        } else if (!freeze) {
             if (s.pointerSource == PointerSource.GAZE && cal != null) {
                 val g = face.gazeRaw()
                 val sx = if (cal.screenW > 0) w / cal.screenW else 1f
@@ -207,6 +229,7 @@ class EyeController(
             history.add(t, cx, cy)
         }
 
+        if (s.eyeMode != EyeMode.JOYSTICK || cal == null) out.hud(null)
         val anchor = history.at(t - 90, cx, cy)
         for (e in machine.update(t, eyes.leftClosed, eyes.rightClosed, anchor, cx, cy)) handle(e)
 
@@ -259,11 +282,14 @@ class HandController(
     private val pinch = PinchDetector(profile)
     private val pxPerMm = out.pxPerMm()
     private val machine = HandGestureMachine(pxPerMm = pxPerMm)
-    private val smoother = PointerSmoother(pxPerMm.toDouble())
+    private val pointer = HandPointer(settings.handMode.pointer, pxPerMm)
     private val history = PositionHistory()
     private var cx = -1f; private var cy = -1f
     private var lost = 0
-    private val tmp = DoubleArray(2)
+    private var approaching = false
+    private var freezeStartT = -1L
+    private var pressRefX = 0f; private var pressRefY = 0f
+    private var lastPhase = HandGestureMachine.Phase.IDLE
 
     init { applySettings(settings) }
 
@@ -271,45 +297,67 @@ class HandController(
         this.s = s
         gate.apply(s)
         machine.cfg = HandConfig(holdMs = s.pinchHoldMs.toLong())
-        smoother.minCutoff = 2.4 - 1.8 * s.handSmooth
-        smoother.beta = 0.03 - 0.015 * s.handSmooth
-        smoother.leashMm = 0.25 + 0.6 * s.handSmooth
+        if (pointer.mode != s.handMode.pointer) { pointer.mode = s.handMode.pointer; pointer.reset() }
+        pointer.mirror = s.handMirror
+        pointer.sensitivity = s.handSensitivity
+        pointer.joySpeedMmS = s.handJoySpeed
+        pointer.setSmoothing(s.handSmooth)
+    }
+
+    /** İzlenen nokta: parmak modlarında işaret parmağı ucu, avuç modlarında avuç merkezi. */
+    private fun track(h: com.begenc.phonecontrol.core.HandObs): FloatArray = when (s.handMode.pointer) {
+        com.begenc.phonecontrol.core.HandPointerMode.FINGER, com.begenc.phonecontrol.core.HandPointerMode.FINGER_GRID -> floatArrayOf(h.x(8), h.y(8))
+        else -> floatArrayOf(h.palmX(), h.palmY())
     }
 
     override fun onFrame(r: FrameResult) {
         val t = r.tMs
         val allowed = gate.update(r)
         if (!allowed) {
-            endAll(); out.hideCursor()
+            endAll(); out.hideCursor(); out.hud(null)
             out.status(if (gate.faceSeenRecently(t)) Status.WRONG_FACE else Status.NO_FACE)
             return
         }
         val hand = r.hand
         if (hand == null) {
-            if (++lost == 5) { endAll(); pinch.reset(); smoother.reset(); out.hideCursor(); out.status(Status.NO_HAND) }
+            if (++lost == 5) { endAll(); pinch.reset(); pointer.reset(); out.hideCursor(); out.hud(null); out.status(Status.NO_HAND) }
             return
         }
         lost = 0
         pinch.update(hand)
         val scr = out.screenSize()
         val w = scr[0].toFloat().coerceAtLeast(2f); val h = scr[1].toFloat().coerceAtLeast(2f)
-        tmp[0] = hand.palmX().toDouble(); tmp[1] = hand.palmY().toDouble()
-        profile.map.apply(tmp)
-        val sx = if (profile.screenW > 0) w / profile.screenW else 1f
-        val sy = if (profile.screenH > 0) h / profile.screenH else 1f
-        val gx = w / 2 + (tmp[0] * sx - w / 2) * s.handSensitivity
-        val gy = h / 2 + (tmp[1] * sy - h / 2) * s.handSensitivity
-        smoother.update(t, gx, gy)
-        cx = smoother.x.toFloat().coerceIn(0f, w - 1); cy = smoother.y.toFloat().coerceIn(0f, h - 1)
 
         val click = if (s.clickWithMiddle) pinch.mid else pinch.idx
         val vol = s.handVolume && (if (s.clickWithMiddle) pinch.idx else pinch.mid)
-        val pose = if (click || vol) HandPose.OPEN else hand.pose()
-        if (!machine.freezesCursor) history.add(t, cx, cy)
-        val anchor = history.at(t - 100, cx, cy)
-        for (e in machine.update(t, click, vol, pose, anchor, cx, cy, hand.palmY())) handle(e)
+        val clickRatio = if (s.clickWithMiddle) pinch.ratioMid else pinch.ratioIdx
+        val volRatio = if (s.clickWithMiddle) pinch.ratioIdx else pinch.ratioMid
+        // Parmaklar birbirine YAKLAŞIRKEN (henüz değmeden) imleci dondur: çimdik eli kaydırsa da tıklama yerinde olur
+        approaching = if (approaching) minOf(clickRatio, if (s.handVolume) volRatio else 1f) < 0.72f
+        else minOf(clickRatio, if (s.handVolume) volRatio else 1f) < 0.6f
+        val pose = if (click || vol || approaching) HandPose.OPEN else hand.pose()
 
-        val shown = if (machine.freezesCursor) machine.anchor() else floatArrayOf(cx, cy)
+        val phase = machine.phase
+        val dragging = phase == HandGestureMachine.Phase.DRAG
+        val frozen = !dragging && (approaching || machine.freezesCursor)
+        if (frozen && freezeStartT < 0) freezeStartT = t
+        if (!frozen) freezeStartT = -1
+        val tp = track(hand)
+        val imgAspect = if (r.imgH > 0) r.imgW.toFloat() / r.imgH else 0.5625f
+        val pos = pointer.update(t, tp[0], tp[1], w, h, frozen, decay = !dragging, imgAspect = imgAspect)
+        cx = pos[0]; cy = pos[1]
+        if (!frozen) history.add(t, cx, cy)
+        // Basma anı: imlecin donmadan hemen önceki yeri
+        val anchor = history.at(if (freezeStartT >= 0) freezeStartT - 1 else t - 120, cx, cy)
+        // Basılıyken sürükleme eşiği için: elin basma anından beri ekranda karşılık gelen kayması
+        if (phase != HandGestureMachine.Phase.PRESS) { pressRefX = pointer.targetX; pressRefY = pointer.targetY }
+        val isAbs = s.handMode.pointer == com.begenc.phonecontrol.core.HandPointerMode.PALM || s.handMode.pointer == com.begenc.phonecontrol.core.HandPointerMode.FINGER
+        val vx = if (isAbs && phase == HandGestureMachine.Phase.PRESS) anchor[0] + (pointer.targetX - pressRefX) else cx
+        val vy = if (isAbs && phase == HandGestureMachine.Phase.PRESS) anchor[1] + (pointer.targetY - pressRefY) else cy
+        for (e in machine.update(t, click, vol, pose, anchor, vx, vy, hand.palmY())) handle(e)
+        lastPhase = phase
+
+        val shown = if (frozen) (if (machine.freezesCursor) machine.anchor() else anchor) else floatArrayOf(cx, cy)
         val state = when {
             paused -> CursorState.PAUSED
             machine.phase == HandGestureMachine.Phase.DRAG -> CursorState.DRAGGING
@@ -317,6 +365,7 @@ class HandController(
             else -> CursorState.NORMAL
         }
         out.cursor(shown[0], shown[1], state, machine.pressProgress(t))
+        out.hud(if (s.showHud) pointer.hud else null)
         out.status(if (paused) Status.PAUSED else Status.ACTIVE)
     }
 
@@ -331,8 +380,9 @@ class HandController(
         when (e) {
             is HandEvent.Tap -> { out.tap(e.x, e.y); out.feedback(false) }
             is HandEvent.DragStart -> { out.dragStart(e.x, e.y); out.feedback(true) }
-            is HandEvent.DragMove -> out.dragMove(e.x, e.y)
-            is HandEvent.DragEnd -> { out.dragEnd(e.x, e.y); out.feedback(false) }
+            // Sürüklemede imleç ofsetle taşındığı için DragMove konumları zıplamaz
+            is HandEvent.DragMove -> out.dragMove(cx, cy)
+            is HandEvent.DragEnd -> { out.dragEnd(cx, cy); out.feedback(false) }
             is HandEvent.Volume -> out.volume(e.dir)
             is HandEvent.PoseAction -> Unit
         }

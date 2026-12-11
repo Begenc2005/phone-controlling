@@ -120,7 +120,7 @@ fun HandSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit
         }
         fun median(v: List<Float>) = v.sorted()[v.size / 2]
         when (phase) {
-            HPhase.INTRO, HPhase.RANGE_INTRO -> Unit
+            HPhase.INTRO -> Unit
             HPhase.OPEN -> {
                 error = null
                 val g = hold(1000, 15_000) { it.pinchIndex() > 0.045f && it.pinchMiddle() > 0.045f } ?: run { error = R.string.hand_err_open; phase = HPhase.INTRO; return@LaunchedEffect }
@@ -139,58 +139,14 @@ fun HandSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit
                 val g = hold(700, 15_000) { if (useMid) it.pinchMiddle() < openMid * 0.45f else it.pinchIndex() < openIdx * 0.45f }
                     ?: run { error = R.string.hand_err_pinch; phase = HPhase.INTRO; return@LaunchedEffect }
                 if (useMid) closedMid = median(g.map { it.pinchMiddle() }) else closedIdx = median(g.map { it.pinchIndex() })
-                act.beep(); phase = HPhase.RANGE_INTRO
-            }
-            HPhase.RANGE -> {
-                val src = ArrayList<DoubleArray>(); val dst = ArrayList<DoubleArray>()
-                var prev: DoubleArray? = null
-                for ((i, t) in RANGE_TARGETS.withIndex()) {
-                    rangeIdx = i; CalibProbe.index = i; prog = 0f
-                    delay(450) // nokta yerine kaysın
-                    // 1) Önceki noktadan belirgin şekilde uzaklaşmasını bekle (tepki süresi ne olursa olsun)
-                    val p0 = prev
-                    if (p0 != null) {
-                        rangeHint = R.string.hand_range_move
-                        val moved = withTimeoutOrNull(20_000) {
-                            act.frames.first { r -> r.hand?.let { hypot(it.palmX() - p0[0], it.palmY() - p0[1]) > 0.045 } == true }
-                        }
-                        if (moved == null) { error = R.string.hand_err_move; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
-                    }
-                    // 2) Sonra 0.7 sn sabit kalınca yakala (pencere içi sapma küçük)
-                    rangeHint = R.string.hand_range_hold
-                    val win = ArrayDeque<Triple<Long, Float, Float>>()
-                    var cap: DoubleArray? = null
-                    withTimeoutOrNull(20_000) {
-                        act.frames.first { r ->
-                            val h = r.hand
-                            if (h == null) { win.clear(); prog = 0f; return@first false }
-                            win.addLast(Triple(r.tMs, h.palmX(), h.palmY()))
-                            while (win.size > 2 && r.tMs - win.elementAt(1).first >= 700) win.removeFirst()
-                            val mx = win.map { it.second }.average(); val my = win.map { it.third }.average()
-                            val dev = win.maxOf { hypot(it.second - mx, it.third - my) }
-                            if (dev > 0.018) { while (win.size > 1) win.removeFirst(); prog = 0f; return@first false }
-                            val span = r.tMs - win.first().first
-                            prog = (span / 700f).coerceIn(0f, 1f)
-                            if (span >= 700) { cap = doubleArrayOf(mx, my); true } else false
-                        }
-                    }
-                    val c = cap ?: run { error = R.string.hand_err_still; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
-                    prev = c
-                    src += c
-                    dst += doubleArrayOf(origin.x + t.x * size.width.toDouble(), origin.y + t.y * size.height.toDouble())
-                    act.beep()
-                }
-                // Avuç alanı çok küçükse (el neredeyse hiç hareket etmedi) reddet
-                val spanX = src.maxOf { it[0] } - src.minOf { it[0] }; val spanY = src.maxOf { it[1] } - src.minOf { it[1] }
-                if (spanX < 0.05 || spanY < 0.04) { error = R.string.hand_err_range; phase = HPhase.RANGE_INTRO; return@LaunchedEffect }
-                val map = Affine2D.fit(src, dst)
                 val scr = act.naturalScreenSize()
-                val p = HandProfile.build(openIdx, closedIdx, openMid, closedMid, map, scr.x, scr.y)
+                val p = HandProfile.build(openIdx, closedIdx, openMid, closedMid, Affine2D.IDENTITY, scr.x, scr.y)
                 if (p == null) { error = R.string.hand_err_pinch; phase = HPhase.INTRO; return@LaunchedEffect }
                 ProfileStore.saveHand(act, p)
                 act.beep(2)
                 onDone()
             }
+            HPhase.RANGE_INTRO, HPhase.RANGE -> Unit
         }
     }
 
@@ -236,22 +192,5 @@ fun HandSetupScreen(act: MainActivity, step: Int, total: Int, onDone: () -> Unit
             }
         }
     }
-        if (phase == HPhase.RANGE) {
-            HideSystemBars()
-            Box(Modifier.fillMaxSize().background(Color(0xFF05070D)).onGloballyPositioned { size = it.size; origin = it.positionOnScreen() }) {
-                val t by animateOffsetAsState(RANGE_TARGETS[rangeIdx], tween(450), label = "t")
-                val c = Color(0xFF3DDCC4)
-                Canvas(Modifier.fillMaxSize()) {
-                    val p = Offset(t.x * size.width, t.y * size.height)
-                    drawCircle(c.copy(alpha = 0.25f), 34.dp.toPx(), p)
-                    drawCircle(c, 14.dp.toPx(), p)
-                    drawArc(Color.White, -90f, 360f * prog, false, p - Offset(26.dp.toPx(), 26.dp.toPx()), androidx.compose.ui.geometry.Size(52.dp.toPx(), 52.dp.toPx()), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
-                }
-                Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(if (hand == null) R.string.q_no_hand else rangeHint), color = if (hand == null) Color(0xFFFFB95C) else Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                    Text("${rangeIdx + 1} / ${RANGE_TARGETS.size}", color = Color.White.copy(alpha = 0.6f))
-                }
-            }
-        }
     }
 }

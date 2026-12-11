@@ -48,6 +48,8 @@ import com.begenc.phonecontrol.control.EyeController
 import com.begenc.phonecontrol.control.HandController
 import com.begenc.phonecontrol.control.ModeController
 import com.begenc.phonecontrol.control.Status
+import com.begenc.phonecontrol.core.HandProfile
+import com.begenc.phonecontrol.core.Hud
 import com.begenc.phonecontrol.data.Action
 import com.begenc.phonecontrol.data.ControlMode
 import com.begenc.phonecontrol.data.PointerSource
@@ -88,6 +90,7 @@ fun PlaygroundScreen(act: MainActivity, mode: ControlMode, step: Int, total: Int
     var toast by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf(Status.STARTING) }
     var volume by remember { mutableIntStateOf(8) }
+    var hudState by remember { mutableStateOf<Hud?>(null) }
     val settings = remember { SettingsStore.load(act) }
 
     fun local(x: Float, y: Float) = Offset(x - origin.x, y - origin.y)
@@ -101,6 +104,7 @@ fun PlaygroundScreen(act: MainActivity, mode: ControlMode, step: Int, total: Int
             }
             fun setState(s: CursorState, p: Float) { state = s; progress = p }
             override fun hideCursor() { visible = false }
+            override fun hud(h: Hud?) { hudState = h }
             override fun tap(x: Float, y: Float) {
                 val p = local(x, y); taps++; lastTap = p; lastTapAt = System.nanoTime()
                 val idx = TARGETS.indexOfFirst { t -> hypot(p.x - t.nx * size.width, p.y - t.ny * size.height) <= t.mm * pxPerMm / 2 + 2.5f * pxPerMm }
@@ -125,7 +129,7 @@ fun PlaygroundScreen(act: MainActivity, mode: ControlMode, step: Int, total: Int
                 val g = ProfileStore.loadGaze(act)
                 if (g == null && settings.pointerSource == PointerSource.GAZE) null else EyeController(e, g, null, settings, actuator)
             }
-            ControlMode.HAND -> ProfileStore.loadHand(act)?.let { HandController(it, null, settings, actuator) }
+            ControlMode.HAND -> HandController(ProfileStore.loadHand(act) ?: HandProfile.DEFAULT, null, settings, actuator)
         }
     }
 
@@ -168,6 +172,7 @@ fun PlaygroundScreen(act: MainActivity, mode: ControlMode, step: Int, total: Int
             }
             val age = (System.nanoTime() - lastTapAt) / 1e9f
             lastTap?.let { if (age < 0.6f) drawCircle(Color(0xFFFFB95C).copy(alpha = 1 - age / 0.6f), (8 + 40 * age).dp.toPx(), it, style = Stroke(3.dp.toPx())) }
+            hudState?.let { drawHud(it, primary) }
             if (visible && shown.x >= 0) drawArrow(shown, state, progress)
         }
 
@@ -231,4 +236,32 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrow(p: Offset
         drawPath(arrow, fill)
         drawPath(arrow, Color(0xFF0F121E), style = Stroke(1.6f * density, join = StrokeJoin.Round))
     }
+}
+
+/** Sağ üst köşede konum göstergesi (servisteki katmanla aynı mantık). */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHud(h: Hud, accent: Color) {
+    val hh = 130f * density
+    val ww = (hh * h.aspect).coerceIn(60f * density, 150f * density)
+    val left = size.width - ww - 14f * density; val top = 80f * density
+    drawRoundRect(Color(0x99090C14), topLeft = Offset(left, top), size = androidx.compose.ui.geometry.Size(ww, hh), cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f * density))
+    val line = Color.White.copy(alpha = 0.45f)
+    when (h.kind) {
+        2 -> {
+            val lo = 0.5f - h.zone / 2; val hi = 0.5f + h.zone / 2
+            val xs = floatArrayOf(0f, lo, hi, 1f)
+            val ix = if (h.dirX > 0.3f) 2 else if (h.dirX < -0.3f) 0 else 1
+            val iy = if (h.dirY > 0.3f) 2 else if (h.dirY < -0.3f) 0 else 1
+            drawRect(accent.copy(alpha = 0.4f), Offset(left + xs[ix] * ww, top + xs[iy] * hh), androidx.compose.ui.geometry.Size((xs[ix + 1] - xs[ix]) * ww, (xs[iy + 1] - xs[iy]) * hh))
+            for (v in floatArrayOf(lo, hi)) {
+                drawLine(line, Offset(left + v * ww, top), Offset(left + v * ww, top + hh), 1.2f * density)
+                drawLine(line, Offset(left, top + v * hh), Offset(left + ww, top + v * hh), 1.2f * density)
+            }
+        }
+        1 -> {
+            val c = Offset(left + ww / 2, top + hh / 2)
+            drawCircle(line, h.zone * ww, c, style = Stroke(1.2f * density))
+            if (h.dirX != 0f || h.dirY != 0f) drawLine(accent, c, c + Offset(h.dirX * ww * 0.45f, h.dirY * ww * 0.45f), 3f * density)
+        }
+    }
+    drawCircle(if (h.frozen) Color(0xFFFFC45C) else Color(0xFF3DDCC4), 5.5f * density, Offset(left + h.x.coerceIn(0f, 1f) * ww, top + h.y.coerceIn(0f, 1f) * hh))
 }
