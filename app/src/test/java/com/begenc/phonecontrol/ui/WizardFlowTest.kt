@@ -69,8 +69,9 @@ class WizardFlowTest {
         }
         val n = r.nextFloat() * 0.002f
         val lm = FloatArray(42)
-        for (i in intArrayOf(0, 5, 9, 13, 17)) { lm[i * 2] = palmX + n; lm[i * 2 + 1] = palmY + n }
-        lm[16] = palmX + n; lm[17] = palmY + n // işaret parmağı ucu (parmak modları)
+        // Gerçek el şekli (kullanıcının fotoğrafından), işaret ucu = (palmX, palmY)
+        for (i in 0 until 21) { lm[i * 2] = palmX + com.begenc.phonecontrol.core.REAL_DX[i] * 0.7f + n; lm[i * 2 + 1] = palmY + com.begenc.phonecontrol.core.REAL_DY[i] * 0.7f + n }
+        lm[16] = palmX + n; lm[17] = palmY + n
         return HandObs(lm, w)
     }
 
@@ -195,10 +196,16 @@ class WizardFlowTest {
 
     @Test fun handPlaygroundTaps() = run("HAND_TEST", ControlMode.HAND, setup = { saveHand() }) { act ->
         compose.mainClock.advanceTimeBy(300)
-        // Parmak modu: hedef (0.5, 0.44) ⇒ parmak ucu y = 0.5 + (0.44 - 0.5) * 0.88
-        drive(act, 3000, { CalibProbe.index >= 1 }) { t ->
-            val pinch = if (t in 2200L..2400L) 1 else 0
-            fr(t, null, hand(0.5f, 0.5f + (0.44f - 0.5f) * 0.88f, pinch))
+        // Parmak modu: hedef (0.5, 0.44). Bu el için öğrenilen bölgeyi aynı şekilde hesapla.
+        val probe = com.begenc.phonecontrol.core.HandPointer(com.begenc.phonecontrol.core.HandPointerMode.FINGER, 16f)
+        val h0 = hand(0.4f, 0.3f, 0)
+        repeat(60) { probe.update(it * 33L, 0.4f, 0.3f, 1000f, 2000f, false, true, 0.5625f, FloatArray(21) { i -> h0.x(i) }, FloatArray(21) { i -> h0.y(i) }) }
+        val b = probe.active.box()
+        val tx = 1f - com.begenc.phonecontrol.core.ActiveArea.inverse(0.5f, b[0], b[2])
+        val ty = com.begenc.phonecontrol.core.ActiveArea.inverse(0.44f, b[1], b[3])
+        drive(act, 3500, { CalibProbe.index >= 1 }) { t ->
+            val pinch = if (t in 2700L..2900L) 1 else 0
+            fr(t, null, hand(tx, ty, pinch))
         }
         println("El test alanı: isabet=${CalibProbe.index}")
         assertTrue("çimdik hedefi vurmalı", CalibProbe.index >= 1)

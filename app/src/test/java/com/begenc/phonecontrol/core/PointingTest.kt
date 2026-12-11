@@ -15,6 +15,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 private const val PX_MM = 16f
+
+/** Kullanıcının gerçek eli (kendi fotoğrafından): işaret parmağı ucuna göre 21 nokta, 9:16 karede. */
+internal val REAL_DX = floatArrayOf(0.2386f, 0.1178f, 0.0169f, -0.0483f, -0.1145f, 0.0777f, 0.0280f, 0.0089f, 0.0000f, 0.1706f, 0.1561f, 0.1526f, 0.1551f, 0.2563f, 0.2697f, 0.2886f, 0.3060f, 0.3344f, 0.3754f, 0.4014f, 0.4205f)
+internal val REAL_DY = floatArrayOf(0.3180f, 0.3071f, 0.2729f, 0.2333f, 0.2078f, 0.1629f, 0.0923f, 0.0421f, 0.0000f, 0.1434f, 0.0590f, 0.0013f, -0.0464f, 0.1479f, 0.0683f, 0.0149f, -0.0284f, 0.1674f, 0.1100f, 0.0701f, 0.0343f)
 private const val W = 1080f
 private const val H = 2400f
 
@@ -151,10 +155,11 @@ class HandControllerTest {
         set(1, -0.04f, 0.02f); set(2, -0.055f, 0.04f); set(3, -0.065f, 0.06f); set(4, -0.07f, 0.08f)
         // orta parmak ucu (12) başparmağa doğru: açık 0.095 m, kapalı ~0.01
         set(12, -0.01f + (-0.062f + 0.01f) * pinch, 0.17f + (0.08f - 0.17f) * pinch)
+        // Görüntüdeki 21 nokta: kullanıcının gerçek el şekli (işaret ucuna göre), ×0.7 ölçek
         val lm = FloatArray(42)
         val shift = 0.035f * pinch // çimdikte el kayar
+        for (i in 0 until 21) { lm[i * 2] = ix + REAL_DX[i] * 0.7f + shift; lm[i * 2 + 1] = iy + REAL_DY[i] * 0.7f + shift }
         lm[16] = ix + shift; lm[17] = iy + shift * 0.6f
-        for (i in intArrayOf(0, 5, 9, 13, 17)) { lm[i * 2] = ix + shift; lm[i * 2 + 1] = iy + 0.15f + shift }
         return HandObs(lm, w)
     }
 
@@ -182,7 +187,7 @@ class HandControllerTest {
             val rec = Rec()
             run(mode, { t ->
                 if (t == 1980L) before = rec.cursor.clone()
-                hand(0.4f, 0.35f, pinchCurve(t, 2000))
+                hand(0.3f, 0.3f, pinchCurve(t, 2000))
             }, 3500, rec)
             assertEquals("$mode tek dokunma", 1, rec.taps.size)
             val d = hypot(rec.taps[0][0] - before[0], rec.taps[0][1] - before[1]) / PX_MM
@@ -203,7 +208,7 @@ class HandControllerTest {
             prev = rec.cursor.clone()
             // Çimdikten sonra el kaymış yerde kalır
             val p = pinchCurve(t, 2000)
-            if (t > 2400) hand(0.4f + 0.035f * 0f, 0.35f, 0f) else hand(0.4f, 0.35f, p)
+            if (t > 2400) hand(0.3f, 0.3f, 0f) else hand(0.3f, 0.3f, p)
         }, 3500, rec)
         println("Çimdik sonrası kare başına en büyük imleç sıçraması: ${"%.2f".format(maxJump)} mm")
         assertTrue("sıçrama $maxJump mm", maxJump < 3f)
@@ -214,7 +219,7 @@ class HandControllerTest {
         run(HandMode.FINGER, { t ->
             val p = if (t in 2000..4200) ((t - 2000) / 130f).coerceAtMost(1f) else if (t in 4200..4330) 1f - (t - 4200) / 130f else 0f
             val move = if (t > 2700) ((t - 2700) / 1000f).coerceAtMost(1f) * 0.15f else 0f
-            hand(0.4f - move, 0.35f, p)
+            hand(0.3f - move, 0.3f, p)
         }, 5000, rec)
         assertTrue("sürükleme olmalı", rec.drags.size > 10)
         val jumps = rec.drags.zipWithNext { a, b -> hypot(b[0] - a[0], b[1] - a[1]) / PX_MM }
@@ -290,5 +295,74 @@ class EyeJoystickControllerTest {
         assertTrue("ortada durmalı ($drift mm)", drift < 0.5f)
         assertEquals(1, taps.size)
         assertTrue(hypot(taps[0][0] - beforeWink[0], taps[0][1] - beforeWink[1]) < 2f)
+    }
+}
+
+/**
+ * Kenar düğmelerine ulaşma: kullanıcının GERÇEK el ölçüleri (kendi fotoğrafından MediaPipe ile çıkarıldı;
+ * işaret parmağı ucuna göre 21 noktanın uzaklığı, 9:16 uygulama karesine çevrilmiş).
+ * Parmak ekranın her kenarına/köşesine giderken elin tüm noktaları kadrajda kalmalı ve imleç kenara ulaşmalı.
+ */
+class EdgeReachTest {
+    private val DX = floatArrayOf(0.2386f, 0.1178f, 0.0169f, -0.0483f, -0.1145f, 0.0777f, 0.0280f, 0.0089f, 0.0000f, 0.1706f, 0.1561f, 0.1526f, 0.1551f, 0.2563f, 0.2697f, 0.2886f, 0.3060f, 0.3344f, 0.3754f, 0.4014f, 0.4205f)
+    private val DY = floatArrayOf(0.3180f, 0.3071f, 0.2729f, 0.2333f, 0.2078f, 0.1629f, 0.0923f, 0.0421f, 0.0000f, 0.1434f, 0.0590f, 0.0013f, -0.0464f, 0.1479f, 0.0683f, 0.0149f, -0.0284f, 0.1674f, 0.1100f, 0.0701f, 0.0343f)
+    private val targets = listOf(0f to 0f, 0.5f to 0f, 1f to 0f, 1f to 0.5f, 1f to 1f, 0.5f to 1f, 0f to 1f, 0f to 0.5f)
+
+    @Test fun everyEdgeAndCornerReachableWithWholeHandInView() {
+        for (flip in listOf(1f, -1f)) for (scale in listOf(1f, 0.75f)) {
+            val dx = FloatArray(21) { DX[it] * flip * scale }
+            val dy = FloatArray(21) { DY[it] * scale }
+            val label = "${if (flip > 0) "el A" else "el B (ters el)"}, boyut ×$scale"
+            val p = HandPointer(HandPointerMode.FINGER, PX_MM)
+            var t = 0L
+            fun feed(tipX: Float, tipY: Float, n: Int): FloatArray {
+                var pos = floatArrayOf()
+                repeat(n) {
+                    pos = p.update(t, tipX, tipY, W, H, false, true, 0.5625f, FloatArray(21) { tipX + dx[it] }, FloatArray(21) { tipY + dy[it] })
+                    t += 33
+                }
+                return pos
+            }
+            // Bölgeyi öğrensin: el güvenli bölgenin ortasında
+            val cx = (0.02f + maxOf(0f, -dx.min()) + 0.98f - maxOf(0f, dx.max())) / 2
+            val cy = (0.02f + maxOf(0f, -dy.min()) + 0.98f - maxOf(0f, dy.max())) / 2
+            feed(cx, cy, 120)
+            val box = p.active.box()
+            var worst = 1f
+            for ((vx, vy) in targets) {
+                // Ham (aynalanmamış) parmak konumu: aynalanmış bölge koordinatından çevir
+                val mxT = ActiveArea.inverse(vx, box[0], box[2]); val myT = ActiveArea.inverse(vy, box[1], box[3])
+                val rx = 1f - mxT
+                // Elin bütün noktaları kadrajda mı?
+                val xs = FloatArray(21) { rx + dx[it] }; val ys = FloatArray(21) { myT + dy[it] }
+                val minIn = minOf(xs.min(), 1f - xs.max(), ys.min(), 1f - ys.max())
+                worst = minOf(worst, minIn)
+                assertTrue("$label: hedef ($vx,$vy) → el kadrajdan taşıyor ($minIn)", minIn >= 0.005f)
+                // Gerçekten oraya git (yumuşatıcı otursun) ve imleç kenara ulaşsın
+                val pos = feed(rx, myT, 60)
+                if (vx == 0f) assertTrue("$label ($vx,$vy) x=${pos[0]}", pos[0] <= 2f)
+                if (vx == 1f) assertTrue("$label ($vx,$vy) x=${pos[0]}", pos[0] >= W - 3f)
+                if (vy == 0f) assertTrue("$label ($vx,$vy) y=${pos[1]}", pos[1] <= 2f)
+                if (vy == 1f) assertTrue("$label ($vx,$vy) y=${pos[1]}", pos[1] >= H - 3f)
+                feed(cx, cy, 30)
+            }
+            // Eski eşleme (kameranın %6–%94'ü = tüm ekran): kenarlarda el ne kadar taşıyordu?
+            var oldWorst = 1f
+            for ((vx, vy) in targets) {
+                val rx = 1f - (0.06f + vx * 0.88f); val ry = 0.06f + vy * 0.88f
+                oldWorst = minOf(oldWorst, minOf((0 until 21).minOf { rx + dx[it] }, 1f - (0 until 21).maxOf { rx + dx[it] }, (0 until 21).minOf { ry + dy[it] }, 1f - (0 until 21).maxOf { ry + dy[it] }))
+            }
+            println("$label: bölge x ${"%.2f".format(box[0])}–${"%.2f".format(box[2])}, y ${"%.2f".format(box[1])}–${"%.2f".format(box[3])} | yeni: en kötü kenar payı ${"%.3f".format(worst)} (kadrajda) | eski: ${"%.3f".format(oldWorst)} (${if (oldWorst < 0) "el kadrajdan taşıyordu" else "kadrajda"})")
+        }
+    }
+
+    @Test fun pinchDoesNotShiftArea() {
+        val p = HandPointer(HandPointerMode.FINGER, PX_MM)
+        var t = 0L
+        repeat(90) { p.update(t, 0.45f, 0.35f, W, H, false, true, 0.5625f, FloatArray(21) { 0.45f + DX[it] }, FloatArray(21) { 0.35f + DY[it] }); t += 33 }
+        val before = p.active.box()
+        // Çimdik: parmaklar toplanır (uzanım değişir) ama donukken öğrenilmez
+        repeat(30) { p.update(t, 0.45f, 0.35f, W, H, true, true, 0.5625f, FloatArray(21) { 0.45f + DX[it] * 0.4f }, FloatArray(21) { 0.35f + DY[it] * 0.4f }); t += 33 }
+        assertEquals(before.toList(), p.active.box().toList())
     }
 }

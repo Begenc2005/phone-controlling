@@ -139,7 +139,7 @@ fun SettingsScreen(act: MainActivity, s: AppSettings, onBack: () -> Unit, onEnro
                     stringResource(R.string.s_click_finger), s.clickWithMiddle, listOf(true, false),
                     { stringResource(if (it) R.string.finger_middle else R.string.finger_index) }, { v -> upd { it.copy(clickWithMiddle = v) } }, Ic.Touch,
                 )
-                if (!joyMode) SettingSlider(stringResource(R.string.s_hand_sens), s.handSensitivity, 0.6f..2.2f, "×%.1f".format(s.handSensitivity), { v -> upd { it.copy(handSensitivity = v) } }, stringResource(R.string.s_hand_sens_desc))
+                if (!joyMode) SettingSlider(stringResource(R.string.s_hand_area), s.handArea, 0.5f..1f, pct(s.handArea), { v -> upd { it.copy(handArea = v) } }, stringResource(R.string.s_hand_area_desc))
                 SettingSlider(stringResource(R.string.s_smooth), s.handSmooth, 0f..1f, pct(s.handSmooth), { v -> upd { it.copy(handSmooth = v) } })
                 SettingSlider(stringResource(R.string.s_pinch_hold), s.pinchHoldMs.toFloat(), 250f..1000f, "${s.pinchHoldMs} ms", { v -> upd { it.copy(pinchHoldMs = (v / 50).roundToInt() * 50) } })
                 SettingSwitch(stringResource(R.string.s_hand_volume), s.handVolume, { v -> upd { it.copy(handVolume = v) } }, stringResource(R.string.s_hand_volume_desc), Ic.Volume)

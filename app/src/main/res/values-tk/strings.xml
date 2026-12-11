@@ -188,6 +188,8 @@
     <string name="s_hud">Ýagdaý görkezijisi</string>
     <string name="s_hud_desc">Burçda eliňiň ýa-da nazaryňyň nirededigini we zolaklary görkezýän kiçi guty</string>
     <string name="low_light">Örän garaňky — ýüzüňe ýagtylyk düşsün</string>
+    <string name="s_hand_area">Hereket meýdany</string>
+    <string name="s_hand_area_desc">Ekranyň tutuşy, eliň doly kadrda galanda barmak ujuňyň baryp bilýän meýdanyna gabat gelýär (eliňden ölçülýär). Kiçi = az el hereketi; uly = has takyk. Burçdaky görkezijide guty bolup görünýär.</string>
     <string name="q_no_hand">Eliňi kamera görkez</string>
     <string name="face_title">Ýüz hasaby</string>
     <string name="face_ready_title">Ýüzüňi hasaba al</string>

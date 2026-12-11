@@ -188,6 +188,8 @@
     <string name="s_hud">Индикатор положения</string>
     <string name="s_hud_desc">Небольшое окно в углу: где рука или взгляд и зоны</string>
     <string name="low_light">Слишком темно — включите свет перед собой</string>
+    <string name="s_hand_area">Зона движения</string>
+    <string name="s_hand_area_desc">Весь экран соответствует зоне, где кончик пальца может двигаться, а вся рука остаётся в кадре (измеряется по вашей руке). Меньше — меньше движений; больше — точнее. Видна рамкой в индикаторе.</string>
     <string name="q_no_hand">Покажите руку камере</string>
     <string name="face_title">Распознавание лица</string>
     <string name="face_ready_title">Запишите лицо</string>

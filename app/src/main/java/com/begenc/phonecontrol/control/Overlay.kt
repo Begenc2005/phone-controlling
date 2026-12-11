@@ -91,6 +91,11 @@ class CursorOverlayView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         c.drawRoundRect(hudRect, r, r, hudBg)
         val l = hudRect.left; val t = hudRect.top
         when (h.kind) {
+            0 -> {
+                // Ekrana eşlenen bölge; içi hafif dolgulu
+                c.drawRect(l + h.boxL * ww, t + h.boxT * hh, l + h.boxR * ww, t + h.boxB * hh, hudActive)
+                c.drawRect(l + h.boxL * ww, t + h.boxT * hh, l + h.boxR * ww, t + h.boxB * hh, hudLine)
+            }
             2 -> {
                 val lo = 0.5f - h.zone / 2; val hi = 0.5f + h.zone / 2
                 val xs = floatArrayOf(0f, lo, hi, 1f)

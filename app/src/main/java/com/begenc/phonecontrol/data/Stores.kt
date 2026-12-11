@@ -92,6 +92,8 @@ data class AppSettings(
     val showHud: Boolean = true,
     val clickWithMiddle: Boolean = true,
     val handSensitivity: Float = 1f,
+    /** Mutlak el modlarında, elin kadrajda kalacağı güvenli bölgenin ne kadarı kullanılsın (0.5..1) */
+    val handArea: Float = 0.85f,
     val handSmooth: Float = 0.5f,
     val pinchHoldMs: Int = 450,
     val fistAction: Action = Action.BACK,
@@ -139,6 +141,7 @@ object SettingsStore {
             showHud = p.getBoolean("showHud", d.showHud),
             clickWithMiddle = p.getBoolean("clickWithMiddle", d.clickWithMiddle),
             handSensitivity = p.getFloat("handSensitivity", d.handSensitivity),
+            handArea = p.getFloat("handArea2", d.handArea),
             handSmooth = p.getFloat("handSmooth", d.handSmooth),
             pinchHoldMs = p.getInt("pinchHoldMs", d.pinchHoldMs),
             fistAction = p.enum("fistAction", d.fistAction),
@@ -177,6 +180,7 @@ object SettingsStore {
             .putBoolean("showHud", s.showHud)
             .putBoolean("clickWithMiddle", s.clickWithMiddle)
             .putFloat("handSensitivity", s.handSensitivity)
+            .putFloat("handArea2", s.handArea)
             .putFloat("handSmooth", s.handSmooth)
             .putInt("pinchHoldMs", s.pinchHoldMs)
             .putString("fistAction", s.fistAction.name)

@@ -80,7 +80,76 @@ data class Hud(
     /** Çerçeve en/boy oranı (genişlik/yükseklik) */
     val aspect: Float,
     val frozen: Boolean,
+    /** Mutlak modlarda ekrana eşlenen kamera bölgesi (0..1, aynalanmış koordinatta). */
+    val boxL: Float = 0f, val boxT: Float = 0f, val boxR: Float = 1f, val boxB: Float = 1f,
 )
+
+/**
+ * Mutlak modlarda ekrana eşlenen kamera bölgesi — kullanıcının KENDİ elinden canlı hesaplanır.
+ *
+ * Kameranın tamamı ekrana eşlenirse, oku ekran kenarına götürmek için parmağın kadraj kenarına
+ * gitmesi gerekir; o an elin geri kalanı kadrajdan çıkar ve el kaybolur. Bu yüzden ekrana,
+ * izlenen nokta (parmak ucu / avuç) gidebilirken elin 21 noktasının TAMAMININ kadrajda kaldığı
+ * bölge eşlenir. Elin izlenen noktaya göre ne kadar uzandığı (ör. serçe parmak tarafı, bilek)
+ * her karede ölçülür ve yavaşça güncellenir; sağ/sol el, kameraya yakınlık kendiliğinden hesaba katılır.
+ * Bölgenin en dış [EDGE_BAND] şeridi doğrudan ekran kenarına gider (kenar düğmelere kolay erişim).
+ */
+class ActiveArea {
+    /** Elin izlenen noktaya göre uzanımı (aynalanmış koordinat): sol, sağ, üst, alt (≥ 0). */
+    private val ext = floatArrayOf(0.15f, 0.25f, 0.06f, 0.30f)
+    private var init = false
+
+    /** Güvenli bölgenin kullanılacak oranı (0.5..1). */
+    var area = 0.85f
+
+    fun reset() { init = false }
+
+    /** @param l,r,u,d izlenen noktadan elin en sol/sağ/üst/alt noktasına uzaklık (0..1) */
+    fun observe(l: Float, r: Float, u: Float, d: Float, dtMs: Long) {
+        val v = floatArrayOf(l, r, u, d)
+        if (!init) { v.copyInto(ext); init = true; return }
+        // Yavaş güncelle (τ ≈ 1.5 sn): el dönerken bölge sıçramasın
+        val k = 1f - exp(-dtMs / 1500f)
+        for (i in 0..3) ext[i] += (v[i] - ext[i]) * k
+    }
+
+    val extent: FloatArray get() = ext.clone()
+
+    /** @return [sol, üst, sağ, alt]: izlenen noktanın ekran kenarlarına karşılık gelen kamera sınırları */
+    fun box(): FloatArray {
+        val m = MARGIN
+        var x0 = m + ext[0]; var x1 = 1f - m - ext[1]
+        var y0 = m + ext[2]; var y1 = 1f - m - ext[3]
+        // El çok büyükse (kameraya çok yakın) bölge en az MIN_SPAN olsun
+        if (x1 - x0 < MIN_SPAN) { val c = (x0 + x1) / 2; x0 = c - MIN_SPAN / 2; x1 = c + MIN_SPAN / 2 }
+        if (y1 - y0 < MIN_SPAN) { val c = (y0 + y1) / 2; y0 = c - MIN_SPAN / 2; y1 = c + MIN_SPAN / 2 }
+        // "Hareket alanı" ayarı: güvenli bölgenin merkezine doğru daralt
+        val cx = (x0 + x1) / 2; val cy = (y0 + y1) / 2
+        val a = area.coerceIn(0.5f, 1f)
+        return floatArrayOf(cx - (cx - x0) * a, cy - (cy - y0) * a, cx + (x1 - cx) * a, cy + (y1 - cy) * a)
+    }
+
+    companion object {
+        /** Bölge kenarının bu oranından sonrası ekran kenarına yapışır. */
+        const val EDGE_BAND = 0.08f
+        /** Elin kadraj kenarına bırakılan pay. */
+        const val MARGIN = 0.02f
+        const val MIN_SPAN = 0.22f
+
+        /** Kamera noktası → ekran 0..1. Bölge dışında kenarda kalır. */
+        fun map(m: Float, lo: Float, hi: Float): Float {
+            val c = (lo + hi) / 2; val half = (hi - lo) / 2
+            val u = (m - c) / half / (1f - EDGE_BAND)
+            return (u.coerceIn(-1f, 1f) + 1f) / 2f
+        }
+
+        /** Ekran 0..1 → kamera noktası (kenar şeridinin başlangıcı). */
+        fun inverse(v: Float, lo: Float, hi: Float): Float {
+            val c = (lo + hi) / 2; val half = (hi - lo) / 2
+            return c + (v * 2f - 1f) * half * (1f - EDGE_BAND)
+        }
+    }
+}
 
 /**
  * El ile imleç: dört alt mod. Çimdik yaklaşırken imleç donar, çimdik bırakılınca ya da
@@ -93,7 +162,11 @@ class HandPointer(
     private val pxPerMm: Float,
 ) {
     var mirror = true
-    var sensitivity = 1f
+    /** Ekrana eşlenen bölge (elin kadrajda kalacağı güvenli alan). */
+    val active = ActiveArea()
+    var area: Float
+        get() = active.area
+        set(v) { active.area = v }
     var joySpeedMmS = 40f
     /** Daire joystick ölü bölge yarıçapı (görüntü genişliği oranı) */
     var joyRadius = 0.11f
@@ -116,30 +189,36 @@ class HandPointer(
         smoother.leashMm = 0.3 + 0.7 * s
     }
 
-    fun reset() { smoother.reset(); joystick.reset(); grid.reset(); x = -1f; offX = 0f; offY = 0f; lastT = 0L; wasFrozen = false }
-
-    private fun absoluteBox(): FloatArray = when (mode) {
-        // Avuç: görüntünün ortadaki bölümü tüm ekrana yayılır
-        HandPointerMode.PALM -> floatArrayOf(0.34f / sensitivity, 0.28f / sensitivity)
-        // Parmak: kameradaki konum ≈ ekrandaki konum (kenarlardan küçük pay)
-        else -> floatArrayOf(0.44f / sensitivity, 0.44f / sensitivity)
-    }
+    fun reset() { smoother.reset(); joystick.reset(); grid.reset(); active.reset(); x = -1f; offX = 0f; offY = 0f; lastT = 0L; wasFrozen = false }
 
     /**
      * @param frozen çimdik/poz geçişinde imleç sabit kalsın
      * @param decay ofset yavaşça erisin (sürüklemede false: sürüklenen öğe kaymasın)
      */
-    fun update(t: Long, rawX: Float, rawY: Float, w: Float, h: Float, frozen: Boolean, decay: Boolean, imgAspect: Float): FloatArray {
+    fun update(
+        t: Long, rawX: Float, rawY: Float, w: Float, h: Float, frozen: Boolean, decay: Boolean, imgAspect: Float,
+        handX: FloatArray? = null, handY: FloatArray? = null, learn: Boolean = !frozen,
+    ): FloatArray {
         val mx = if (mirror) 1f - rawX else rawX
         val my = rawY
         val dt = if (lastT == 0L) 33L else (t - lastT).coerceIn(1L, 200L)
         lastT = t
+        // Elin izlenen noktaya göre uzanımını öğren (çimdik/poz sırasında el şekli değişir: o an öğrenme)
+        if (handX != null && handY != null && learn) {
+            var l = 0f; var r = 0f; var u = 0f; var d = 0f
+            for (i in handX.indices) {
+                val px = if (mirror) 1f - handX[i] else handX[i]
+                l = maxOf(l, mx - px); r = maxOf(r, px - mx)
+                u = maxOf(u, my - handY[i]); d = maxOf(d, handY[i] - my)
+            }
+            active.observe(l, r, u, d, dt)
+        }
         if (x < 0) { x = w / 2; y = h / 2 }
         when (mode) {
             HandPointerMode.PALM, HandPointerMode.FINGER -> {
-                val box = absoluteBox()
-                val ax = ((mx - 0.5f) / (2 * box[0]) + 0.5f) * w
-                val ay = ((my - 0.5f) / (2 * box[1]) + 0.5f) * h
+                val box = active.box()
+                val ax = ActiveArea.map(mx, box[0], box[2]) * w
+                val ay = ActiveArea.map(my, box[1], box[3]) * h
                 smoother.update(t, ax.toDouble(), ay.toDouble())
                 targetX = smoother.x.toFloat(); targetY = smoother.y.toFloat()
                 if (frozen) {
@@ -149,7 +228,7 @@ class HandPointer(
                     if (decay) { val k = exp(-dt / 450f); offX *= k; offY *= k }
                     x = targetX + offX; y = targetY + offY
                 }
-                hud = Hud(0, mx, my, 0f, 0f, 0f, imgAspect, frozen)
+                hud = Hud(0, mx, my, 0f, 0f, 0f, imgAspect, frozen, box[0], box[1], box[2], box[3])
             }
             HandPointerMode.PALM_JOYSTICK, HandPointerMode.FINGER_GRID -> {
                 joystick.speedPxPerSec = joySpeedMmS * pxPerMm

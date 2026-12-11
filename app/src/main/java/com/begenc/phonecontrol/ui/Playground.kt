@@ -248,6 +248,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHud(h: Hud, acc
     drawRoundRect(Color(0x99090C14), topLeft = Offset(left, top), size = androidx.compose.ui.geometry.Size(ww, hh), cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f * density))
     val line = Color.White.copy(alpha = 0.45f)
     when (h.kind) {
+        0 -> {
+            val tl = Offset(left + h.boxL * ww, top + h.boxT * hh)
+            val sz = androidx.compose.ui.geometry.Size((h.boxR - h.boxL) * ww, (h.boxB - h.boxT) * hh)
+            drawRect(accent.copy(alpha = 0.25f), tl, sz)
+            drawRect(line, tl, sz, style = Stroke(1.2f * density))
+        }
         2 -> {
             val lo = 0.5f - h.zone / 2; val hi = 0.5f + h.zone / 2
             val xs = floatArrayOf(0f, lo, hi, 1f)

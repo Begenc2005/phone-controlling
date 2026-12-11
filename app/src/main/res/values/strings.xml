@@ -188,6 +188,8 @@
     <string name="s_hud">Position indicator</string>
     <string name="s_hud_desc">Small box in the corner showing where your hand or gaze is and the zones</string>
     <string name="low_light">Too dark — turn on a light facing you</string>
+    <string name="s_hand_area">Movement area</string>
+    <string name="s_hand_area_desc">The whole screen maps to the area where your fingertip can go while your whole hand stays in view (measured from your hand). Smaller = less hand movement; larger = more precise. Shown as a box in the corner indicator.</string>
     <string name="q_no_hand">Show your hand to the camera</string>
     <string name="face_title">Face ID</string>
     <string name="face_ready_title">Register your face</string>

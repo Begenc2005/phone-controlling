@@ -299,7 +299,7 @@ class HandController(
         machine.cfg = HandConfig(holdMs = s.pinchHoldMs.toLong())
         if (pointer.mode != s.handMode.pointer) { pointer.mode = s.handMode.pointer; pointer.reset() }
         pointer.mirror = s.handMirror
-        pointer.sensitivity = s.handSensitivity
+        pointer.area = s.handArea
         pointer.joySpeedMmS = s.handJoySpeed
         pointer.setSmoothing(s.handSmooth)
     }
@@ -344,7 +344,11 @@ class HandController(
         if (!frozen) freezeStartT = -1
         val tp = track(hand)
         val imgAspect = if (r.imgH > 0) r.imgW.toFloat() / r.imgH else 0.5625f
-        val pos = pointer.update(t, tp[0], tp[1], w, h, frozen, decay = !dragging, imgAspect = imgAspect)
+        val hx = FloatArray(21) { hand.x(it) }; val hy = FloatArray(21) { hand.y(it) }
+        val pos = pointer.update(
+            t, tp[0], tp[1], w, h, frozen, decay = !dragging, imgAspect = imgAspect, handX = hx, handY = hy,
+            learn = !frozen && !dragging && !approaching && !click && !vol,
+        )
         cx = pos[0]; cy = pos[1]
         if (!frozen) history.add(t, cx, cy)
         // Basma anı: imlecin donmadan hemen önceki yeri
