@@ -47,6 +47,8 @@ class FrameResult(
     val embedding: FloatArray?,
     /** Bu karede yüz modeli çalıştırıldı mı (el modunda yüz yalnızca istenince çalışır). */
     val faceRan: Boolean,
+    /** Aydınlatma sonrası tahmini ortalama parlaklık (0..255); < 35 ise ortam çok karanlık. */
+    val luma: Float = 128f,
 )
 
 /** MediaPipe yüz + el modelleri ve MobileFaceNet. Tek iş parçacığından kullanılmalı. */
@@ -194,7 +196,8 @@ class VisionPipeline(
             }
             try {
                 p.unbindAll()
-                p.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, *useCases.toTypedArray())
+                val cam = p.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, *useCases.toTypedArray())
+                tuneExposure(cam)
                 error = null
             } catch (e: Exception) {
                 Log.e(VisionEngine.TAG, "Kamera açılamadı", e); error = e.message ?: "camera"
@@ -202,12 +205,32 @@ class VisionPipeline(
         }, ContextCompat.getMainExecutor(ctx))
     }
 
-    /** Ön kameranın desteklediği, üst sınırı 30 olan ve alt sınırı en yüksek kare hızı aralığı. */
+    /**
+     * Pozlamayı yüz/el bölgesine göre ölç (arkadaki lamba/pencere görüntüyü karartmasın) ve
+     * yaklaşık +0.7 EV aydınlat. Desteklemeyen cihazlarda sessizce atlanır.
+     */
+    private fun tuneExposure(cam: androidx.camera.core.Camera) {
+        try {
+            val ex = cam.cameraInfo.exposureState
+            if (ex.isExposureCompensationSupported) {
+                val step = ex.exposureCompensationStep.toFloat().takeIf { it > 0f } ?: 0.5f
+                val idx = Math.round(0.7f / step).coerceIn(ex.exposureCompensationRange.lower, ex.exposureCompensationRange.upper)
+                cam.cameraControl.setExposureCompensationIndex(idx)
+            }
+            val pt = androidx.camera.core.SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.45f, 0.55f)
+            val action = androidx.camera.core.FocusMeteringAction.Builder(pt, androidx.camera.core.FocusMeteringAction.FLAG_AE)
+                .disableAutoCancel().build()
+            if (cam.cameraInfo.isFocusMeteringSupported(action)) cam.cameraControl.startFocusAndMetering(action)
+        } catch (e: Exception) { Log.w(VisionEngine.TAG, "Pozlama ayarı uygulanamadı", e) }
+    }
+
+    /** Ön kameranın desteklediği, üst sınırı ~30 ve alt sınırı en düşük kare hızı aralığı. */
     private fun bestFpsRange(): Range<Int>? = try {
         val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT }
         val ranges = id?.let { cm.getCameraCharacteristics(it).get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) }
-        ranges?.filter { it.upper == 30 && it.lower >= 15 }?.maxByOrNull { it.lower }
+        // Alt sınırı düşük aralık: loş ışıkta kamera pozlamayı uzatabilsin (sabit 30 fps görüntüyü karartıyordu)
+        ranges?.filter { it.upper in 24..30 && it.lower <= 15 }?.minByOrNull { it.lower }
     } catch (_: Exception) { null }
 
     private fun analyze(proxy: ImageProxy) {
@@ -222,7 +245,8 @@ class VisionPipeline(
                 FaceRun.ON_REQUEST -> wantEmb
                 FaceRun.OFF -> false
             }
-            listener(eng.process(bmp, tMs, runFace, handsEnabled, wantEmb))
+            val r = eng.process(bmp, tMs, runFace, handsEnabled, wantEmb)
+            listener(FrameResult(r.tMs, r.imgW, r.imgH, r.face, r.hand, r.embedding, r.faceRan, meanLuma * brightnessGain))
         } catch (e: Throwable) {
             Log.e(VisionEngine.TAG, "Kare işlenemedi", e)
         } finally {
@@ -231,6 +255,15 @@ class VisionPipeline(
     }
 
     /** Kareyi tekrar kullanılan bitmaplere kopyalayıp dik konuma döndürür (her karede bellek ayırmaz). */
+    /** Önceki karenin ortalama parlaklığından hesaplanan yazılımsal kazanç (1 = değişiklik yok). */
+    @Volatile var brightnessGain = 1f
+        private set
+    @Volatile var meanLuma = 0f
+        private set
+    private var gainPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var appliedGain = 1f
+
+    /** Kareyi tekrar kullanılan bitmaplere kopyalayıp dik konuma döndürür; karanlıksa aydınlatır. */
     private fun toUpright(proxy: ImageProxy): Bitmap {
         val w = proxy.width; val h = proxy.height
         val plane = proxy.planes[0]
@@ -243,7 +276,6 @@ class VisionPipeline(
             proxy.toBitmap()
         }
         val rot = proxy.imageInfo.rotationDegrees
-        if (rot == 0) return src
         val ow = if (rot % 180 == 0) w else h
         val oh = if (rot % 180 == 0) h else w
         val out = upright?.takeIf { it.width == ow && it.height == oh } ?: Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888).also { upright = it }
@@ -252,8 +284,46 @@ class VisionPipeline(
             postRotate(rot.toFloat())
             postTranslate(ow / 2f, oh / 2f)
         }
-        Canvas(out).drawBitmap(src, m, paint)
+        // Kazanç değiştiyse renk matrisini güncelle (her karede nesne oluşturma)
+        val g = brightnessGain
+        if (kotlin.math.abs(g - appliedGain) > 0.02f) {
+            appliedGain = g
+            gainPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                if (g > 1.02f) colorFilter = android.graphics.ColorMatrixColorFilter(
+                    android.graphics.ColorMatrix(floatArrayOf(
+                        g, 0f, 0f, 0f, 4f,
+                        0f, g, 0f, 0f, 4f,
+                        0f, 0f, g, 0f, 4f,
+                        0f, 0f, 0f, 1f, 0f,
+                    )),
+                )
+            }
+        }
+        Canvas(out).drawBitmap(src, m, gainPaint)
+        updateGain(src)
         return out
+    }
+
+    /** Ham karenin orta bölgesinin ortalama parlaklığı → bir sonraki kare için kazanç (hedef ≈ 115/255). */
+    private fun updateGain(src: Bitmap) {
+        val sw = src.width; val sh = src.height
+        val stepX = (sw / 64).coerceAtLeast(1); val stepY = (sh / 64).coerceAtLeast(1)
+        var sum = 0L; var n = 0
+        var yy = sh / 8
+        while (yy < sh * 7 / 8) {
+            var xx = sw / 8
+            while (xx < sw * 7 / 8) {
+                val c = src.getPixel(xx, yy)
+                sum += ((c shr 16 and 0xFF) * 77 + (c shr 8 and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
+                n++; xx += stepX
+            }
+            yy += stepY
+        }
+        if (n == 0) return
+        val mean = sum.toFloat() / n
+        meanLuma = mean
+        val target = (115f / mean.coerceAtLeast(6f)).coerceIn(1f, 4f)
+        brightnessGain += (target - brightnessGain) * 0.25f
     }
 
     fun stopCamera() { provider?.unbindAll() }

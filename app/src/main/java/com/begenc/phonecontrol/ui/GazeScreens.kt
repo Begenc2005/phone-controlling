@@ -105,10 +105,11 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
     val pxPerMm = act.pxPerMm()
 
     var lastFrame by remember { mutableStateOf(0L) }
+    var lowLight by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
         act.startCamera(null, face = true)
-        act.frames.collect { lastFrame = System.currentTimeMillis() }
+        act.frames.collect { lastFrame = System.currentTimeMillis(); lowLight = it.luma < 35f }
     }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
     val noFrames = phase == GPhase.RUN && now - lastFrame > 1500
@@ -220,6 +221,7 @@ fun GazeCalibScreen(act: MainActivity, step: Int, total: Int, quick: Boolean, on
                     "$progress / $totalPoints", color = Color.White.copy(alpha = 0.35f), style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
                 )
+                if (lowLight) LowLightBadge(Modifier.align(Alignment.TopCenter).padding(top = 80.dp))
                 IconButton(onClick = onCancel, modifier = Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 12.dp)) {
                     androidx.compose.material3.Icon(Ic.Close, stringResource(R.string.cancel), tint = Color.White.copy(alpha = 0.5f))
                 }

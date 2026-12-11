@@ -96,6 +96,8 @@ fun HideSystemBars() {
 /** Yuvarlatılmış kamera önizlemesi + üstüne çizim. */
 @Composable
 fun CameraBox(act: MainActivity, modifier: Modifier, face: Boolean = true, hands: Boolean = false, overlay: @Composable BoxScope.() -> Unit = {}) {
+    var dark by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { act.frames.collect { r -> dark = r.luma < 35f } }
     Box(modifier.clip(RoundedCornerShape(28.dp)).background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
@@ -108,6 +110,19 @@ fun CameraBox(act: MainActivity, modifier: Modifier, face: Boolean = true, hands
             modifier = Modifier.fillMaxSize(),
         )
         overlay()
+        if (dark) LowLightBadge(Modifier.align(Alignment.TopCenter).padding(12.dp))
+    }
+}
+
+@Composable
+fun LowLightBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier.clip(CircleShape).background(Color(0xE6FFB95C)).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Ic.Light, null, tint = Color(0xFF2A1700), modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.low_light), color = Color(0xFF2A1700), style = MaterialTheme.typography.labelLarge)
     }
 }
 

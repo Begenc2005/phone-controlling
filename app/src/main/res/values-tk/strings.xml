@@ -187,6 +187,7 @@
     <string name="s_mirror_desc">Eliňi saga elt → görkeziji saga gidýär. Ters gidýän bolsa öçür.</string>
     <string name="s_hud">Ýagdaý görkezijisi</string>
     <string name="s_hud_desc">Burçda eliňiň ýa-da nazaryňyň nirededigini we zolaklary görkezýän kiçi guty</string>
+    <string name="low_light">Örän garaňky — ýüzüňe ýagtylyk düşsün</string>
     <string name="q_no_hand">Eliňi kamera görkez</string>
     <string name="face_title">Ýüz hasaby</string>
     <string name="face_ready_title">Ýüzüňi hasaba al</string>

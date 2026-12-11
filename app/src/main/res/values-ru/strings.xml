@@ -187,6 +187,7 @@
     <string name="s_mirror_desc">Рука вправо → указатель вправо. Выключите, если идёт наоборот.</string>
     <string name="s_hud">Индикатор положения</string>
     <string name="s_hud_desc">Небольшое окно в углу: где рука или взгляд и зоны</string>
+    <string name="low_light">Слишком темно — включите свет перед собой</string>
     <string name="q_no_hand">Покажите руку камере</string>
     <string name="face_title">Распознавание лица</string>
     <string name="face_ready_title">Запишите лицо</string>

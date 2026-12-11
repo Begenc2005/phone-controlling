@@ -91,6 +91,7 @@ fun PlaygroundScreen(act: MainActivity, mode: ControlMode, step: Int, total: Int
     var status by remember { mutableStateOf(Status.STARTING) }
     var volume by remember { mutableIntStateOf(8) }
     var hudState by remember { mutableStateOf<Hud?>(null) }
+    var lowLight by remember { mutableStateOf(false) }
     val settings = remember { SettingsStore.load(act) }
 
     fun local(x: Float, y: Float) = Offset(x - origin.x, y - origin.y)
@@ -135,7 +136,7 @@ fun PlaygroundScreen(act: MainActivity, mode: ControlMode, step: Int, total: Int
 
     LaunchedEffect(Unit) {
         act.startCamera(null, face = mode == ControlMode.EYE, hands = mode == ControlMode.HAND)
-        act.frames.collect { r -> controller?.onFrame(r) }
+        act.frames.collect { r -> lowLight = r.luma < 35f; controller?.onFrame(r) }
     }
     // Ekran yenileme hızında akıcı imleç (servis katmanıyla aynı yumuşatma)
     LaunchedEffect(Unit) {
@@ -184,6 +185,7 @@ fun PlaygroundScreen(act: MainActivity, mode: ControlMode, step: Int, total: Int
                 MaterialTheme.colorScheme.surfaceContainerHigh,
             )
             if (controller == null) Text(stringResource(R.string.status_needs_setup), color = MaterialTheme.colorScheme.error)
+            if (lowLight) { Spacer(Modifier.height(8.dp)); LowLightBadge() }
         }
         toast?.let {
             Text(

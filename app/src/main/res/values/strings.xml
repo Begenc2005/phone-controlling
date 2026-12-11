@@ -187,6 +187,7 @@
     <string name="s_mirror_desc">Move your hand right → pointer goes right. Turn off if it goes the wrong way.</string>
     <string name="s_hud">Position indicator</string>
     <string name="s_hud_desc">Small box in the corner showing where your hand or gaze is and the zones</string>
+    <string name="low_light">Too dark — turn on a light facing you</string>
     <string name="q_no_hand">Show your hand to the camera</string>
     <string name="face_title">Face ID</string>
     <string name="face_ready_title">Register your face</string>

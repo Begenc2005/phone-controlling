@@ -187,6 +187,7 @@
     <string name="s_mirror_desc">Elini sağa götür → imleç sağa gider. Ters gidiyorsa kapat.</string>
     <string name="s_hud">Konum göstergesi</string>
     <string name="s_hud_desc">Köşede elinin ya da bakışının nerede olduğunu ve bölgeleri gösteren küçük kutu</string>
+    <string name="low_light">Çok karanlık — yüzüne ışık gelsin</string>
     <string name="q_no_hand">Elini kameraya göster</string>
     <string name="face_title">Yüz kaydı</string>
     <string name="face_ready_title">Yüzünü kaydet</string>
